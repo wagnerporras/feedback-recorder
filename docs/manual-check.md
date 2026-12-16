@@ -47,3 +47,19 @@ Run against the installed build with a **synthetic conversation**, unrelated pri
 3. In Settings → Access, verify the displayed microphone/notification state and cached system-audio/speech check result. Check Again while idle; correct a denied permission in macOS Settings, recheck and verify starting works without relaunching. Confirm checks are disabled during recording and no active or stopped session metadata is rewritten by a recheck.
 4. Click the shortcut control. Test a valid new combination, an unmodified typing key, Escape, the current shortcut and an unavailable combination. Valid changes take effect immediately; rejection or cancellation keeps the previous key working. Losing window focus or changing sections must end capture. Reset restores the default. Restart to verify persistence.
 5. Confirm the global recording shortcut does not start/stop a session while its editor is listening. Verify the shortened Copy feedback command label with either agent selected.
+
+## Teams calls
+
+Use a Teams meeting you are alone in (Meet now), or a colleague who has agreed. Use disposable recordings and transcripts folders.
+
+1. With automatic recording off, join and leave a call: nothing is recorded. Turn it on in Settings → Meetings. Join again and speak: a notification appears within about 10 seconds and the icon shows the recording. Leave: it stops about 20 seconds later, and the transcript copy has the right start, end and duration and both sides' words.
+2. Wait on the join screen without joining. Note whether it is recorded; see the known issues.
+3. Let an incoming call ring unanswered: no recording may start. Mute for two minutes, and hold and resume a call: it must stay one session.
+4. Choose **Don’t record this one** from the banner, and on another call from Notification Center. The session folder must be gone, no transcript copied, other sessions untouched, and that call not recorded again. The next call must be.
+5. Stop with the shortcut during a call: it must not start again until the next call. Start a recording by hand before and during a call: it must keep running after the call, collect copied images, and not be copied to the transcripts folder.
+6. During a call, switch the output between speakers, wired and Bluetooth headphones. `Them` must continue within a few seconds, with a note, and later lines must keep the right times. Play `audio/them.m4a` across the switch.
+7. During a call, sleep the Mac for 10 seconds, then for a minute. The first must continue the session; the second must end it at the time of sleep and start another if the call is still on. Repeat the second after declining the call: it must stay unrecorded.
+8. Leave one call and join another at once, after 10 seconds and after 30 seconds. Quit the app during a call and check that the session is finalized and copied. Open the app with a call already on: it must be recorded.
+9. Turn notifications off for the app: the menu and Settings must say so, and the icon must still show the recording. Turn them on and check that both messages go away.
+10. Turn on Launch at login, log out and in, and check that the app opens. Turn it off and check System Settings → General → Login Items.
+11. Make the transcripts folder unwritable and finish a call: a notification must explain it and the session must be intact.

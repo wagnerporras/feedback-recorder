@@ -7,8 +7,9 @@ import Foundation
 public struct MeetingAutomation: Sendable {
     public enum Recorder: Sendable, Equatable {
         case idle
-        /// Starting, finalizing, quitting, or not set up yet.
+        /// Starting, quitting, or not set up yet.
         case unavailable
+        /// Recording or finalizing a session of this kind.
         case manual
         case automatic
     }
@@ -22,19 +23,29 @@ public struct MeetingAutomation: Sendable {
     private var detector: MeetingDetector
     /// The call the automatic session belongs to, and when that session was asked for.
     private var session: (call: Int, startedAt: TimeInterval)?
-    /// The call that must not be recorded again.
-    private var declined: Int?
+    /// Calls that must not be recorded, or recorded again.
+    private var declined: Set<Int> = []
+    /// A call that begins by this time is the declined one carrying on.
+    private var declineCallsBegunBy: TimeInterval?
 
     public init(rule: MeetingRule = MeetingRule()) { detector = MeetingDetector(rule: rule) }
 
     public mutating func tick(_ signal: MeetingSignal?, at time: TimeInterval, enabled: Bool, recorder: Recorder) -> Action? {
+        let previous = detector.call?.id
         detector.observe(signal, at: time)
         let call = detector.call?.id
+        if let previous, call != previous, detector.lastEndedBySleep, declined.contains(previous) {
+            declineCallsBegunBy = time + detector.rule.resumeWindow
+        }
+        if let call, call != previous, let limit = declineCallsBegunBy {
+            if time - detector.rule.startAfter <= limit { declined.insert(call) }
+            declineCallsBegunBy = nil
+        }
         switch recorder {
         case .unavailable, .manual:
             return nil
         case .idle:
-            guard enabled, let call, call != declined else { return nil }
+            guard enabled, let call, !declined.contains(call) else { return nil }
             session = (call, time)
             return .start
         case .automatic:
@@ -43,26 +54,34 @@ public struct MeetingAutomation: Sendable {
                 return .stop(.callEnded, secondsAgo: max(0, time - (detector.lastEndedAt ?? time)))
             }
             if time - session.startedAt >= detector.rule.maximumDuration {
-                declined = call
+                declined.insert(session.call)
                 return .stop(.timeLimit, secondsAgo: 0)
             }
             return nil
         }
     }
 
-    /// Reports a finished session of either kind. Stopping by hand, or an automatic session that
-    /// failed, holds for the call it was about.
+    /// Reports a finished session of either kind. An automatic session that failed is not tried
+    /// again for its call.
     public mutating func recordingStopped(reason: StopReason, automatic: Bool) {
-        if reason == .user {
-            declined = detector.call?.id ?? declined
-        } else if automatic, reason == .error {
-            declined = session?.call ?? declined
-        }
+        if automatic, reason == .error, let session { declined.insert(session.call) }
         if automatic { session = nil }
     }
 
+    /// The person stopped a recording by hand. Call this when they ask, not once it has stopped:
+    /// finalizing can outlast the call.
+    public mutating func declineCall(automatic: Bool) {
+        if let call = automatic ? session?.call : detector.call?.id { declined.insert(call) }
+    }
+
+    /// Declines the call going on now, even if it has not been recognised yet.
+    public mutating func declineOngoingCall(at time: TimeInterval) {
+        if let call = detector.call?.id { declined.insert(call) }
+        else { declineCallsBegunBy = time + detector.rule.resumeWindow }
+    }
+
     public mutating func startFailed() {
-        declined = session?.call ?? declined
+        if let session { declined.insert(session.call) }
         session = nil
     }
 }

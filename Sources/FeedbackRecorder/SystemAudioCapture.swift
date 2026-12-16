@@ -33,6 +33,7 @@ final class SystemAudioCapture: AudioSource, @unchecked Sendable {
     /// Host time at which the audio received so far ends. Used only on `queue`, except that
     /// `control` reads it through `queue.sync`.
     private var receivedUntil: UInt64?
+    private var tapFormat: AVAudioFormat?
     private var stallNoted = false
 
     init(channel: Channel = .them, reconnects: Bool = false, onNote: @escaping @Sendable (String) -> Void = { _ in }) {
@@ -70,10 +71,12 @@ final class SystemAudioCapture: AudioSource, @unchecked Sendable {
         let last = queue.sync { receivedUntil } ?? 0
         let now = mach_absolute_time()
         let sinceBuffer = now > last ? Double(now - last) * ChannelClock.machSecondsPerTick() : 0
+        let playing = Self.somethingIsPlaying()
         guard let reason = policy.check(output: output, secondsSinceBuffer: sinceBuffer,
                                         uptime: TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9,
-                                        continuous: MeetingWatcher.now(), playing: Self.somethingIsPlaying()), let output else {
+                                        continuous: MeetingWatcher.now(), playing: playing), let output else {
             if sinceBuffer < 1 { stallNoted = false }
+            if !playing, sinceBuffer > 1 { fillQuiet() }
             return
         }
         teardown()
@@ -92,6 +95,19 @@ final class SystemAudioCapture: AudioSource, @unchecked Sendable {
             policy.failed()
             if !disconnected { onNote("system audio was lost and could not be reconnected yet: \(error.localizedDescription)") }
             disconnected = true
+        }
+    }
+
+    /// Nothing is playing, so the tap delivers nothing. Fills in up to half a second ago, which
+    /// leaves room for playback that is just beginning.
+    private func fillQuiet() {
+        queue.sync {
+            guard let tapFormat, let from = receivedUntil else { return }
+            let until = mach_absolute_time() - UInt64(0.5 / ChannelClock.machSecondsPerTick())
+            let silence = SilencePadding.chunks(channel: channel, format: tapFormat, from: from, to: until)
+            guard !silence.isEmpty else { return }
+            silence.forEach { continuation?.yield($0) }
+            receivedUntil = until
         }
     }
 
@@ -128,6 +144,7 @@ final class SystemAudioCapture: AudioSource, @unchecked Sendable {
             try Self.check(AudioObjectGetPropertyData(tapID, &address, 0, nil, &size, &asbd), "read tap format")
             guard let format = AVAudioFormat(streamDescription: &asbd) else { throw SystemAudioError.coreAudio("tap format", -1) }
 
+            queue.sync { tapFormat = format }
             let channel = self.channel
             try Self.check(AudioDeviceCreateIOProcIDWithBlock(&procID, aggregateID, queue) { [weak self] _, inInputData, inInputTime, _, _ in
                 guard let self,

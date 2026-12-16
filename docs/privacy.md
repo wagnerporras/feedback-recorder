@@ -10,7 +10,19 @@ While recording, **any newly copied PNG/TIFF image** can become part of the sess
 
 The app remembers previously selected recording locations so its recent-recordings list can include them. Search reads session metadata and display names, without opening transcripts or media.
 
-Files use ordinary filesystem permissions, without an application-level encryption layer or automatic retention cleanup. Delete sessions when no longer needed and account for any backups or synced copies. Crash recovery retains WAV audio. A failed transcription or write can leave incomplete output.
+Files use ordinary filesystem permissions, without an application-level encryption layer. Apart from the optional deletion of meeting audio described below, nothing is cleaned up automatically. Delete sessions when no longer needed and account for any backups or synced copies. Crash recovery retains WAV audio. A failed transcription or write can leave incomplete output.
+
+## Automatic recording of Teams calls
+
+This is off until you turn it on. While it is on, the app reads once a second whether the Teams app is using the microphone or speaker and whether it is keeping the Mac awake. macOS publishes these flags without a permission. The app does not read window titles, participants, calendars or anything else from Teams, and reads no audio until a recording starts.
+
+During a call it records your microphone and **all system audio**, as a recording started by hand does. Other apps' sounds are included. **Muting yourself in Teams does not mute this recording.** Every recording is shown in the menu bar and announced with a notification, unless notifications are off or hidden by a Focus or by screen sharing. “Don’t record this one” deletes that session’s folder and its transcript copy; it does not reach backups or synced copies.
+
+Transcripts of automatic meetings are also copied, as plain text with ordinary file permissions, to `~/MeetingTranscripts` or the folder you choose. Any app or agent you give access to that folder can read what was said. Each copy names the path of its session folder. Deleting a session in Finder leaves its copy, and the other way round.
+
+“Delete meeting audio” is off by default. When on, audio of automatic meetings older than the chosen number of days is deleted at launch and every six hours. Transcripts, recordings you started yourself, interrupted sessions and meetings without any transcribed speech are kept. A meeting that ended with an error but has some transcript is included.
+
+Obtaining agreement from the people on the call is your responsibility.
 
 ## Coding-agent handoff
 

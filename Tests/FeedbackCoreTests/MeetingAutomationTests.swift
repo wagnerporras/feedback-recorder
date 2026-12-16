@@ -30,6 +30,7 @@ private struct Simulation {
         }
     }
     mutating func stopByHand() {
+        automation.declineCall(automatic: recorder == .automatic)
         automation.recordingStopped(reason: .user, automatic: recorder == .automatic)
         recorder = .idle
     }
@@ -154,4 +155,53 @@ private struct Simulation {
     s.automation.recordingStopped(reason: .error, automatic: true); s.recorder = .idle
     s.run(talking, seconds: 1)
     #expect(s.log == ["start@6", "start@42"])
+}
+
+@Test(arguments: [true, false])
+func stoppingByHandHoldsForTheCallAtThatMomentNotTheOneOnWhenFinalizingEnds(automatic: Bool) {
+    var s = Simulation(); s.performs = false
+    if !automatic { s.recorder = .manual }
+    s.run(talking, seconds: 60)
+    if automatic { s.recorder = .automatic }
+    s.automation.declineCall(automatic: automatic)
+    s.run(idle, seconds: 25); s.run(talking, seconds: 10)      // the next call begins while this one finalizes
+    s.automation.recordingStopped(reason: .user, automatic: automatic); s.recorder = .idle
+    s.run(talking, seconds: 1)
+    #expect(s.log.last == "start@96")
+}
+
+@Test func decliningAFinishedCallsRecordingDoesNotForgetAnEarlierDecline() {
+    var s = Simulation()
+    s.run(talking, seconds: 60); s.stopByHand()
+    s.automation.declineCall(automatic: false)
+    s.run(talking, seconds: 60)
+    #expect(s.log == ["start@6"])
+}
+
+@Test func aDeclinedCallStaysDeclinedWhenItResumesAfterASleep() {
+    var s = Simulation()
+    s.run(talking, seconds: 60); s.stopByHand()
+    s.now += 600
+    s.run(idle, seconds: 10); s.run(talking, seconds: 60); s.run(idle, seconds: 25)
+    #expect(s.log == ["start@6"])
+    s.run(talking, seconds: 10)                                 // a later call is recorded
+    #expect(s.log.count == 2)
+}
+
+@Test func aCallLongAfterASleepIsRecordedAlthoughTheOneBeforeItWasDeclined() {
+    var s = Simulation()
+    s.run(talking, seconds: 60); s.stopByHand()
+    s.now += 600
+    s.run(idle, seconds: 90); s.run(talking, seconds: 10)
+    #expect(s.log.count == 2)
+}
+
+@Test func aCallAlreadyOnAtLaunchCanBeDeclinedBeforeItIsRecognised() {
+    var s = Simulation()
+    s.run(talking, seconds: 2)
+    s.automation.declineOngoingCall(at: TimeInterval(s.now))
+    s.run(talking, seconds: 600); s.run(idle, seconds: 25)
+    #expect(s.log.isEmpty)
+    s.run(talking, seconds: 10)
+    #expect(s.log.count == 1)
 }

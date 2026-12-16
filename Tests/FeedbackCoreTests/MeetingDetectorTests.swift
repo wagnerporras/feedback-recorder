@@ -112,3 +112,11 @@ func aHoldKeepsTheCallUntilTheHoldLimit(held: MeetingSignal) {
     #expect(run(&detector, nil, 81...101).last == .some(nil))
     #expect(detector.lastEndedAt == 80)
 }
+
+@Test func aSleepWhileOnlyTheSpeakerIsInUseEndsTheCallAtTheSleep() {
+    var detector = MeetingDetector(rule: rule)
+    _ = run(&detector, talking, 0...60)
+    _ = run(&detector, MeetingSignal(speaker: true), 61...300)
+    detector.observe(idle, at: 4000)
+    #expect(detector.lastEndedAt == 300)
+}

@@ -11,6 +11,9 @@ public struct MeetingRule: Sendable, Equatable {
     /// How long a call may go on without the microphone while something else says it is still there,
     /// such as a call on hold.
     public var holdLimit: TimeInterval
+    /// How soon after a sleep or a launch a call must begin to be taken for the one before it. Only
+    /// used to keep a declined call declined.
+    public var resumeWindow: TimeInterval = 60
     /// The longest an automatic recording may run.
     public var maximumDuration: TimeInterval
 
@@ -68,8 +71,10 @@ public struct MeetingDetector: Sendable {
     private var state = State.idle
     private var lastSampleAt: TimeInterval?
     private var nextID = 1
-    /// When the most recently ended call was last known to be using the microphone or speaker.
+    /// When the most recently ended call was last known to be going on. A call that reached the hold
+    /// limit counts as over since it released the microphone.
     public private(set) var lastEndedAt: TimeInterval?
+    public private(set) var lastEndedBySleep = false
 
     public init(rule: MeetingRule) { self.rule = rule }
 
@@ -82,8 +87,9 @@ public struct MeetingDetector: Sendable {
     public mutating func observe(_ signal: MeetingSignal?, at time: TimeInterval) {
         // Samples stop while the Mac sleeps. A call cannot have continued through a long gap.
         if let last = lastSampleAt, time - last > rule.endAfter {
-            if case .inCall(_, let microphoneOffSince, let quietSince) = state {
-                lastEndedAt = quietSince ?? microphoneOffSince ?? last
+            if case .inCall(_, _, let quietSince) = state {
+                lastEndedAt = quietSince ?? last
+                lastEndedBySleep = true
             }
             state = .idle
         }
@@ -105,9 +111,11 @@ public struct MeetingDetector: Sendable {
             let quiet = rule.continues(signal) ? nil : quietSince ?? time
             if let quiet, time - quiet >= rule.endAfter {
                 lastEndedAt = quiet
+                lastEndedBySleep = false
                 state = .idle
             } else if let off, time - off >= rule.holdLimit {
                 lastEndedAt = off
+                lastEndedBySleep = false
                 state = .idle
             } else {
                 state = .inCall(call, microphoneOffSince: off, quietSince: quiet)

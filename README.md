@@ -11,6 +11,7 @@ A macOS menu bar app that turns a software review call into a timestamped transc
 - Files newly copied PNG/TIFF images alongside the transcript, with timestamps.
 - Shows which channels have been heard and warns about missing audio or transcription.
 - Saves plain Markdown, audio, screenshots and JSON in a session folder.
+- Optionally records Teams calls by itself and files each transcript as a text file. Off until you turn it on.
 - Includes one portable feedback skill for Codex and Claude Code. It lists proposed changes before implementing the items you select.
 
 The app records and transcribes locally. **Using the optional AI skill can send transcripts and images to the coding agent's configured service.** See [Privacy](docs/privacy.md) for the full boundary.
@@ -40,6 +41,19 @@ At first launch, the app requests microphone, system-audio recording and notific
 Right-click, Control-click or Command-click the icon for the menu. It opens at the pointer on the display you clicked. The **Input** submenu can switch microphones during recording without creating a new session. If the new device fails, capture falls back to the previous input.
 
 For a speakerphone or an in-person review, turn off **Capture system audio**. Room mode records one microphone track labelled `Room`. Obtain participants' agreement before recording and keep unrelated private content off the clipboard.
+
+## Record Teams calls automatically
+
+Turn on **Settings → Meetings → Record Teams calls automatically**, and **Launch at login** if you want calls caught without opening the app. Both are off by default. Tell the people you meet that you record, and follow the rules that apply to you.
+
+- A recording starts once the Teams app has used the microphone for about 5 seconds and stops about 20 seconds after Teams stops using the microphone and speaker. A call on hold keeps its recording. The limit is 4 hours.
+- A notification announces each recording. **Don’t record this one** stops it and deletes everything captured. If notifications are off, the menu and Settings say so; the menu bar icon shows every recording.
+- Stopping by hand during a call keeps that call from being recorded again. A recording you start yourself is never touched by this feature.
+- These sessions are titled “Meeting” and have `"source": "teams"` in `session.json`. They always capture both sides, ignore the silence auto-stop, collect no clipboard images and leave your clipboard alone.
+- When a meeting ends, its transcript is copied to `~/MeetingTranscripts/<yyyy-MM-dd_HHmm> Meeting.md`, a text file with the start, end, duration and session folder at the top. Existing files are never replaced. Choose another folder under **Copy finished transcripts to**.
+- **Delete meeting audio** removes the audio of automatic meetings after the number of days you choose. It is off by default and keeps the audio of any meeting without a transcript.
+
+Only the Teams desktop app is recognised. Calls in a browser, phone calls and other meeting apps are not. See [Known issues](docs/known-issues.md) for what can be missed.
 
 ## Connect your coding agent
 
@@ -113,6 +127,7 @@ Open **Settings…** from the menu bar for a native preferences window:
 
 - **General:** choose and open the recordings folder, select your feedback agent, control automatic clipboard copying, show or hide level meters, and change the global recording shortcut.
 - **Recording:** choose whether to include system audio, set silence auto-stop and one-sided warnings, and edit recognition vocabulary.
+- **Meetings:** record Teams calls automatically, launch at login, choose the transcripts folder, and delete old meeting audio.
 - **Access:** see microphone, system-audio, speech-asset and notification status. Use **Check Again** while idle to recheck setup, or open Privacy Settings. This may prompt for access or download speech assets; it does not run session recovery.
 
 The folder picker verifies write access before saving your choice. A changed location applies to new sessions; existing recordings stay where they are. Recording defaults also apply to the next session. Changes save automatically, and the microphone remains available in the menu bar's **Input** menu for live switching.
@@ -129,6 +144,10 @@ The folder picker verifies write access before saving your choice. A changed loc
 | One-sided silence warning | 3 minutes | Warn about a missing or silent side of a call |
 | Recordings folder | `~/FeedbackSessions` | Folder where new sessions are saved |
 | Copy command on stop | On | Replace the clipboard with the selected agent’s feedback command |
+| Record Teams calls automatically | Off | Start and stop with each call in the Teams app |
+| Launch at login | Off | Open the app when you log in |
+| Copy finished transcripts to | `~/MeetingTranscripts` | Folder for the transcripts of automatic meetings |
+| Delete meeting audio | Off (30 days) | Delete the audio of automatic meetings, never their transcripts |
 
 Vocabulary is stored at `~/Library/Application Support/FeedbackRecorder/vocab.txt`, up to 100 phrases, one per line. The on-device recognizer receives contextual strings; the skill also uses the session's vocabulary copy to resolve clear mis-hearings. Neither guarantees correct transcription. The shipped vocabulary contains synthetic examples to replace.
 

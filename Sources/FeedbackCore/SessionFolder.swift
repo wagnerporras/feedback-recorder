@@ -9,6 +9,11 @@ public struct SessionFolder: Sendable, Equatable {
     public var shotsURL: URL { url.appendingPathComponent("shots", isDirectory: true) }
     public var audioURL: URL { url.appendingPathComponent("audio", isDirectory: true) }
     public var vocabURL: URL { url.appendingPathComponent("vocab.txt") }
+    /// Whether the session on disk says it was started by the app rather than by hand.
+    public var isAutomatic: Bool {
+        guard let data = try? Data(contentsOf: stateURL) else { return false }
+        return (try? SessionState.decoder.decode(SessionState.self, from: data))?.source != nil
+    }
     /// Kept for callers using the original Claude Code integration.
     public var feedbackCommand: String { feedbackCommand(for: .claudeCode) }
 

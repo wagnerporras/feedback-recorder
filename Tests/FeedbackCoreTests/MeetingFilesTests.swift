@@ -205,3 +205,11 @@ private struct Fixture {
     #expect(MeetingAudioRetention.sweep(roots: [f.root], days: 0, now: start.addingTimeInterval(31 * day)).cleaned.isEmpty)
     #expect(f.audio(folder).count == 2)
 }
+
+@Test func theNewestFeedbackSessionIsFoundBehindANewerMeeting() throws {
+    let f = try Fixture(); defer { f.clean() }
+    let feedback = try f.session(source: nil)
+    let meeting = try f.session(at: start.addingTimeInterval(3600))
+    #expect(SessionRecovery.newestSession(root: f.root) == meeting)
+    #expect(SessionRecovery.newestSession(root: f.root, feedbackOnly: true) == feedback)
+}

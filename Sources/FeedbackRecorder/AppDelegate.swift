@@ -25,9 +25,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var terminationPending = false
     /// What started the live session, or nil when it was started by hand.
     private var liveSource: SessionSource?
-    /// Whether the person asked for the stop in flight. An error can replace the reason the
-    /// session records, and a stop by hand has to hold for the call either way.
-    private var stoppedByHand = false
     /// The session to delete once it has finished stopping.
     private var discarding: SessionFolder?
     private static let meetingRule = MeetingRule()
@@ -36,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notificationResponder: NotificationResponder!
     private var noticesCheckedAt: TimeInterval?
     private var retentionTimer: Timer?
+    private let launchedAt = MeetingWatcher.now()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.registerDefaults()
@@ -194,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch await controller.state {
             case .idle: await start()
             case .recording:
-                stoppedByHand = true
+                automation.declineCall(automatic: liveSource != nil)
                 status.setStopping()
                 await controller.stop(reason: .user)
             case .starting, .stopping: break
@@ -214,7 +212,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         starting = true
-        stoppedByHand = false
         var started = false
         settingsWindow?.model.recordingActive = true
         defer {
@@ -407,7 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         isRecording = false
         let source = liveSource
         liveSource = nil
-        automation.recordingStopped(reason: stoppedByHand ? .user : reason, automatic: source != nil)
+        automation.recordingStopped(reason: reason, automatic: source != nil)
         updateWatcher()
         settingsWindow?.model.recordingActive = false
         shotPoller?.cancel(); shotPoller = nil
@@ -498,11 +495,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func declineMeeting(at url: URL) {
         let folder = SessionFolder(url: url)
         guard let liveFolder, liveFolder.url.path == url.path, liveSource != nil else {
+            // The click may have launched the app, after a crash, into the same call.
+            if MeetingWatcher.now() - launchedAt < Self.meetingRule.resumeWindow, liveSource == nil {
+                automation.declineOngoingCall(at: MeetingWatcher.now())
+            }
             deleteMeeting(folder)
             return
         }
         discarding = liveFolder
-        stoppedByHand = true
+        automation.declineCall(automatic: true)
         status.setStopping()
         let session: SessionController = controller
         Task { await session.stop(reason: .user, recoverGaps: false) }
@@ -534,12 +535,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// which cannot be asynchronous.
     private func latestFolder() async -> SessionFolder? {
         if let current = await controller.currentFolder { return current }
-        if let last = await controller.lastFolder { return last }
+        // A declined meeting is deleted after it stops.
+        if let last = await controller.lastFolder, FileManager.default.fileExists(atPath: last.url.path) { return last }
         return SessionRecovery.newestSession(root: Settings.sessionRoot)
     }
 
+    /// As `latestFolder`, passing over meetings: the feedback command is for feedback sessions.
+    private func latestFeedbackFolder() async -> SessionFolder? {
+        if let latest = await latestFolder(), !latest.isAutomatic { return latest }
+        return SessionRecovery.newestSession(root: Settings.sessionRoot, feedbackOnly: true)
+    }
+
     private func copyCommand() async {
-        guard let folder = await latestFolder() else {
+        guard let folder = await latestFeedbackFolder() else {
             Notifier.post(title: "No session yet", body: "Start a session first."); return
         }
         let command = folder.feedbackCommand(for: Settings.feedbackAgent)
