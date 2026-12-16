@@ -33,7 +33,7 @@ Detected transcript gaps can be reread using an optional local transcription pro
 
 ## Automatic meetings
 
-`MeetingWatcher` samples once a second which of three things Teams is doing: using the microphone, using the speaker, holding a power assertion. `MeetingDetector` turns samples into calls. `MeetingRule` holds every threshold. Only the microphone begins a call, so ringing does not; any of the three keeps it going, so a hold does not end it. A gap in samples longer than the end delay means the Mac slept, and ends the call at the last sample.
+`MeetingWatcher` samples once a second which of three things Teams is doing: using the microphone, using the speaker, holding a power assertion. `MeetingDetector` turns samples into calls. `MeetingRule` holds every threshold. The microphone together with a power assertion begins a call; the screen before joining uses the microphone alone, which begins one only after a longer wait. The speaker never does, so ringing is not a call unless Teams also opens the microphone. Any of the three keeps a call going, so a hold does not end it. A gap in samples longer than the end delay means the Mac slept, and ends the call at the last sample.
 
 `MeetingAutomation` compares the call with what the recorder is doing on every sample, rather than reacting once to each change. A call that ends while a session is starting, or begins while one is finalizing, is settled on a later sample. A stop by hand declines the call at the moment it is asked for, and the decline carries over a sleep or an app launch within a minute of the same call. Both are pure values driven by tests with synthetic samples and times.
 

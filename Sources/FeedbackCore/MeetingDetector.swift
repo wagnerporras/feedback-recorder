@@ -3,8 +3,11 @@ import Foundation
 /// Every threshold that decides what counts as a Teams call.
 public struct MeetingRule: Sendable, Equatable {
     public var bundleID = "com.microsoft.teams2"
-    /// How long Teams must use the microphone before a call is taken to have begun.
+    /// How long Teams must use the microphone and hold a power assertion before a call is taken to
+    /// have begun. Teams opens the microphone on the screen before joining, without the assertion.
     public var startAfter: TimeInterval
+    /// How long the microphone alone must be in use to begin a call, for calls without an assertion.
+    public var startAfterMicrophoneAlone: TimeInterval = 60
     /// How long Teams must use neither microphone nor speaker, and hold no power assertion, before
     /// the call is taken to have ended. Covers a device change.
     public var endAfter: TimeInterval
@@ -28,8 +31,6 @@ public struct MeetingRule: Sendable, Equatable {
         return candidate == bundleID || candidate.hasPrefix(bundleID + ".")
     }
 
-    /// Only the microphone begins a call: a ringing call uses the speaker alone.
-    func begins(_ signal: MeetingSignal) -> Bool { signal.microphone }
     func continues(_ signal: MeetingSignal) -> Bool { signal.microphone || signal.speaker || signal.powerAssertion }
 }
 
@@ -59,11 +60,15 @@ public struct MeetingSignal: Sendable, Equatable {
 
 /// Turns samples into calls. Times are seconds on a clock that keeps counting while the Mac sleeps.
 public struct MeetingDetector: Sendable {
-    public struct Call: Sendable, Equatable { public let id: Int }
+    public struct Call: Sendable, Equatable {
+        public let id: Int
+        /// When the microphone came into use.
+        public let begunAt: TimeInterval
+    }
 
     private enum State: Sendable {
         case idle
-        case beginning(since: TimeInterval)
+        case beginning(microphoneSince: TimeInterval, assertionSince: TimeInterval?)
         case inCall(Call, microphoneOffSince: TimeInterval?, quietSince: TimeInterval?)
     }
 
@@ -98,13 +103,17 @@ public struct MeetingDetector: Sendable {
 
         switch state {
         case .idle:
-            if rule.begins(signal) { state = .beginning(since: time) }
-        case .beginning(let since):
-            if !rule.begins(signal) {
+            if signal.microphone { state = .beginning(microphoneSince: time, assertionSince: signal.powerAssertion ? time : nil) }
+        case .beginning(let microphoneSince, let previousAssertion):
+            let assertionSince = signal.powerAssertion ? previousAssertion ?? time : nil
+            if !signal.microphone {
                 state = .idle
-            } else if time - since >= rule.startAfter {
-                state = .inCall(Call(id: nextID), microphoneOffSince: nil, quietSince: nil)
+            } else if assertionSince.map({ time - $0 >= rule.startAfter }) == true
+                        || time - microphoneSince >= rule.startAfterMicrophoneAlone {
+                state = .inCall(Call(id: nextID, begunAt: microphoneSince), microphoneOffSince: nil, quietSince: nil)
                 nextID += 1
+            } else {
+                state = .beginning(microphoneSince: microphoneSince, assertionSince: assertionSince)
             }
         case .inCall(let call, let microphoneOffSince, let quietSince):
             let off = signal.microphone ? nil : microphoneOffSince ?? time

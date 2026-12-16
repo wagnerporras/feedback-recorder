@@ -34,6 +34,32 @@ private func run(_ detector: inout MeetingDetector, _ signal: MeetingSignal?, _ 
     #expect(run(&detector, talking, 5...5) == [1])
 }
 
+@Test func waitingToJoinIsNotACallUntilTeamsKeepsTheMacAwake() {
+    // The shape of a real call: audio opens 7 s before the join, and the speaker outlasts the call by 11 s.
+    var detector = MeetingDetector(rule: rule)
+    #expect(run(&detector, MeetingSignal(microphone: true, speaker: true), 0...6).allSatisfy { $0 == nil })
+    #expect(run(&detector, talking, 7...11).allSatisfy { $0 == nil })
+    #expect(run(&detector, talking, 12...67).allSatisfy { $0 == 1 })
+    #expect(run(&detector, MeetingSignal(speaker: true), 68...78).allSatisfy { $0 == 1 })
+    #expect(run(&detector, idle, 79...98).allSatisfy { $0 == 1 })
+    #expect(run(&detector, idle, 99...99) == [nil])
+    #expect(detector.lastEndedAt == 79)
+}
+
+@Test func theMicrophoneAloneBeginsACallOnlyAfterTheLongerWait() {
+    var detector = MeetingDetector(rule: rule)
+    #expect(run(&detector, MeetingSignal(microphone: true), 0...59).allSatisfy { $0 == nil })
+    #expect(run(&detector, MeetingSignal(microphone: true), 60...60) == [1])
+}
+
+@Test func aPowerAssertionMustLastAsLongAsTheMicrophoneToBeginACall() {
+    var detector = MeetingDetector(rule: rule)
+    _ = run(&detector, talking, 0...3)
+    _ = run(&detector, MeetingSignal(microphone: true), 4...4)
+    #expect(run(&detector, talking, 5...9).allSatisfy { $0 == nil })
+    #expect(run(&detector, talking, 10...10) == [1])
+}
+
 @Test func aMicrophoneBlipIsNotACall() {
     var detector = MeetingDetector(rule: rule)
     _ = run(&detector, talking, 0...3)

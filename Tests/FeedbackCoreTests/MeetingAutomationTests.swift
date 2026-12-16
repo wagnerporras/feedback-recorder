@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import FeedbackCore
 
-private let talking = MeetingSignal(microphone: true, speaker: true)
+private let talking = MeetingSignal(microphone: true, speaker: true, powerAssertion: true)
 private let idle = MeetingSignal()
 
 /// Stands in for the app: performs each action the way the recorder would and keeps a log.
@@ -204,4 +204,20 @@ func stoppingByHandHoldsForTheCallAtThatMomentNotTheOneOnWhenFinalizingEnds(auto
     #expect(s.log.isEmpty)
     s.run(talking, seconds: 10)
     #expect(s.log.count == 1)
+}
+
+@Test func aCallDeclinedAtLaunchStaysDeclinedWhenOnlyTheMicrophoneShowsIt() {
+    var s = Simulation()
+    s.automation.declineOngoingCall(at: 0)
+    s.run(MeetingSignal(microphone: true), seconds: 5)
+    s.run(MeetingSignal(microphone: true), seconds: 600)
+    #expect(s.log.isEmpty)
+}
+
+@Test func aCallDeclinedAtLaunchIsDatedFromItsMicrophoneNotFromWhenItWasRecognised() {
+    var s = Simulation()
+    s.automation.declineOngoingCall(at: 0)
+    s.run(idle, seconds: 30)
+    s.run(MeetingSignal(microphone: true), seconds: 600)
+    #expect(s.log.isEmpty)
 }

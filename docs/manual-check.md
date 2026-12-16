@@ -53,7 +53,7 @@ Run against the installed build with a **synthetic conversation**, unrelated pri
 Use a Teams meeting you are alone in (Meet now), or a colleague who has agreed. Use disposable recordings and transcripts folders.
 
 1. With automatic recording off, join and leave a call: nothing is recorded. Turn it on in Settings → Meetings. Join again and speak: a notification appears within about 10 seconds and the icon shows the recording. Leave: it stops about 20 seconds later, and the transcript copy has the right start, end and duration and both sides' words.
-2. Wait on the join screen without joining. Note whether it is recorded; see the known issues.
+2. Wait on the join screen for 30 seconds, then go back: nothing is recorded. Wait there for more than a minute: it is recorded, and stops after you leave the screen. Also make a one-to-one call and note whether it starts within about 10 seconds or only after a minute.
 3. Let an incoming call ring unanswered: no recording may start. Mute for two minutes, and hold and resume a call: it must stay one session.
 4. Choose **Don’t record this one** from the banner, and on another call from Notification Center. The session folder must be gone, no transcript copied, other sessions untouched, and that call not recorded again. The next call must be.
 5. Stop with the shortcut during a call: it must not start again until the next call. Start a recording by hand before and during a call: it must keep running after the call, collect copied images, and not be copied to the transcripts folder.

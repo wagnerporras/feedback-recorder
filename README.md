@@ -46,7 +46,7 @@ For a speakerphone or an in-person review, turn off **Capture system audio**. Ro
 
 Turn on **Settings → Meetings → Record Teams calls automatically**, and **Launch at login** if you want calls caught without opening the app. Both are off by default. Tell the people you meet that you record, and follow the rules that apply to you.
 
-- A recording starts once the Teams app has used the microphone for about 5 seconds and stops about 20 seconds after Teams stops using the microphone and speaker. A call on hold keeps its recording. The limit is 4 hours.
+- A recording starts about 5 seconds after you join: the Teams app must be using the microphone and keeping the Mac awake. If it only uses the microphone, the recording starts after a minute. It stops about 20 seconds after Teams has stopped using the microphone and speaker and lets the Mac sleep. A call on hold keeps its recording. The limit is 4 hours.
 - A notification announces each recording. **Don’t record this one** stops it and deletes everything captured. If notifications are off, the menu and Settings say so; the menu bar icon shows every recording.
 - Stopping by hand during a call keeps that call from being recorded again. A recording you start yourself is never touched by this feature.
 - These sessions are titled “Meeting” and have `"source": "teams"` in `session.json`. They always capture both sides, ignore the silence auto-stop, collect no clipboard images and leave your clipboard alone.

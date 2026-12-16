@@ -37,8 +37,8 @@ public struct MeetingAutomation: Sendable {
         if let previous, call != previous, detector.lastEndedBySleep, declined.contains(previous) {
             declineCallsBegunBy = time + detector.rule.resumeWindow
         }
-        if let call, call != previous, let limit = declineCallsBegunBy {
-            if time - detector.rule.startAfter <= limit { declined.insert(call) }
+        if let begun = detector.call, begun.id != previous, let limit = declineCallsBegunBy {
+            if begun.begunAt <= limit { declined.insert(begun.id) }
             declineCallsBegunBy = nil
         }
         switch recorder {
