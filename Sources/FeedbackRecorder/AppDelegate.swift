@@ -377,6 +377,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `.crash` is written by `SessionRecovery` at the next launch, which reports through
         // Preflight's own notification and never reaches a stop callback.
         case .error, .crash: "Stopped after an error"
+        case .callEnded: "Meeting recorded"
+        case .timeLimit: "Stopped at the time limit"
         }
         let detail = Settings.copyCommandOnStop
             ? "\(Settings.feedbackAgent.displayName) feedback command copied"

@@ -5,7 +5,10 @@ public struct SavedSession: Identifiable, Sendable, Equatable {
     public let folder: SessionFolder
     public let state: SessionState
     public let customName: String?
-    public var name: String { customName ?? folder.url.lastPathComponent }
+    public var name: String {
+        let folderName = folder.url.lastPathComponent
+        return customName ?? (state.source == nil ? folderName : "Meeting \(folderName)")
+    }
 
     public func matches(_ query: String) -> Bool {
         let terms = query.split(whereSeparator: \.isWhitespace)

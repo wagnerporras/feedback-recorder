@@ -1,0 +1,81 @@
+import AVFAudio
+import Foundation
+
+/// The output device a system-audio tap was built against.
+public struct OutputConfiguration: Sendable, Equatable {
+    public var deviceUID: String
+    public var sampleRate: Double
+    public init(deviceUID: String, sampleRate: Double) { self.deviceUID = deviceUID; self.sampleRate = sampleRate }
+}
+
+/// Decides when a running system-audio tap has to be rebuilt.
+public struct SystemAudioReconnect: Sendable {
+    public enum Reason: Sendable, Equatable { case outputChanged, woke, stalled }
+
+    static let stallAfter: TimeInterval = 5
+    static let firstDelay: TimeInterval = 2
+    static let longestDelay: TimeInterval = 30
+
+    private var running: OutputConfiguration?
+    private var connected = false
+    private var woke = false
+    private var lastCheck: (uptime: TimeInterval, continuous: TimeInterval)?
+    private var delay = Self.firstDelay
+    private var notBefore: TimeInterval = 0
+
+    public init() {}
+
+    public mutating func built(_ output: OutputConfiguration) {
+        running = output; connected = true; woke = false
+    }
+
+    public mutating func failed() { connected = false }
+
+    /// `uptime` stops while the Mac sleeps and `continuous` does not, so the two drifting apart
+    /// is how a sleep shows.
+    public mutating func check(output: OutputConfiguration?, secondsSinceBuffer: TimeInterval,
+                               uptime: TimeInterval, continuous: TimeInterval) -> Reason? {
+        if let last = lastCheck, (continuous - last.continuous) - (uptime - last.uptime) > 1 { woke = true }
+        lastCheck = (uptime, continuous)
+        guard let output else { return nil }
+
+        let reason: Reason
+        if woke { reason = .woke }
+        else if output != running || !connected { reason = .outputChanged }
+        else if secondsSinceBuffer >= Self.stallAfter { reason = .stalled }
+        else {
+            if secondsSinceBuffer < 1 { delay = Self.firstDelay; notBefore = 0 }
+            return nil
+        }
+        guard uptime >= notBefore else { return nil }
+        notBefore = uptime + delay
+        delay = min(delay * 2, Self.longestDelay)
+        return reason
+    }
+}
+
+/// Silence standing in for the time a tap was down. Transcript times follow the amount of audio
+/// received, so an unfilled gap would shift every later line.
+public enum SilencePadding {
+    static let maximumSeconds = 240
+
+    public static func chunks(channel: Channel, format: AVAudioFormat, from start: UInt64, to end: UInt64,
+                              secondsPerHostTick: Double = ChannelClock.machSecondsPerTick()) -> [AudioChunk] {
+        guard end > start else { return [] }
+        var remaining = min(Double(end - start) * secondsPerHostTick, Double(maximumSeconds))
+        var chunks: [AudioChunk] = []
+        while remaining > 0 {
+            let seconds = min(1, remaining)
+            let frames = AVAudioFrameCount((seconds * format.sampleRate).rounded())
+            guard frames > 0, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { break }
+            buffer.frameLength = frames
+            for part in UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList) {
+                if let data = part.mData { memset(data, 0, Int(part.mDataByteSize)) }
+            }
+            chunks.append(AudioChunk(channel: channel, buffer: buffer,
+                                     hostTime: start + UInt64(Double(chunks.count) / secondsPerHostTick)))
+            remaining -= seconds
+        }
+        return chunks
+    }
+}

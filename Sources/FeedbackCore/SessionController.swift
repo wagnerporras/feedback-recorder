@@ -24,6 +24,7 @@ public actor SessionController {
     private let starvationTimeout: TimeInterval
 
     private var writer: SessionWriter?
+    private var startedAt = Date.distantPast
     private var clock: ChannelClock?
     private var watchdog: SilenceWatchdog?
     private var rateMonitor = CaptureRateMonitor()
@@ -103,10 +104,13 @@ public actor SessionController {
             channelsInDropout = []
             gaps = []
             let startedAt = now()
+            self.startedAt = startedAt
             let folder = try SessionFolder.create(root: config.root, startedAt: startedAt, timeZone: config.timeZone)
-            let header = SessionHeader.make(startedAt: startedAt, mode: config.mode, inputName: config.input.name, timeZone: config.timeZone)
+            let header = SessionHeader.make(startedAt: startedAt, mode: config.mode, inputName: config.input.name,
+                                            source: config.source, timeZone: config.timeZone)
             let sessionState = SessionState(startedAt: startedAt, mode: config.mode, input: config.input,
-                                            systemAudio: config.mode == .call, engine: config.engineInfo, appVersion: config.appVersion)
+                                            systemAudio: config.mode == .call, engine: config.engineInfo, appVersion: config.appVersion,
+                                            source: config.source)
             let writer = SessionWriter(folder: folder, header: header, state: sessionState, onError: { [weak self] message in
                 Task { await self?.persistenceFailed(message) }
             })
@@ -193,9 +197,11 @@ public actor SessionController {
         }
     }
 
-    public func stop(reason: StopReason) async {
+    /// `end` is when the recording really ended, when that is known to be earlier than now.
+    /// `recoverGaps: false` skips re-reading dropped speech, for a session about to be deleted.
+    public func stop(reason: StopReason, at end: Date? = nil, recoverGaps: Bool = true) async {
         guard case .recording(let folder) = state else { return }
-        let stoppedAt = now()
+        let stoppedAt = max(startedAt, end ?? now())
         let stoppedAtSeconds = elapsed()
         state = .stopping
         for source in sources.values { await source.stop() }
@@ -233,7 +239,7 @@ public actor SessionController {
         }
         segmentTask = nil
         do { try await trackWriter.finish() } catch { await noteError("audio file error: \(error.localizedDescription)") }
-        await recoverDroppedSpeech(folder: folder, endingAt: stoppedAtSeconds)
+        if recoverGaps { await recoverDroppedSpeech(folder: folder, endingAt: stoppedAtSeconds) }
         // An error anywhere in the session outranks the reason the stop was requested for: the
         // recording is still there, but the transcript is incomplete, and `session.json` is what
         // tells the /feedback skill and the next reader that. A clean run keeps `.user`/`.silence`.

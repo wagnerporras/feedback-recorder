@@ -796,7 +796,7 @@ private final class FakeBackfill: TranscriptBackfilling, @unchecked Sendable {
 
 /// Drives a session into one annotated dropout on Me and stops it, returning the transcript and
 /// what the backfill was asked for.
-private func sessionWithOneDropout(_ backfill: FakeBackfill) async throws -> (String, FakeBackfill) {
+private func sessionWithOneDropout(_ backfill: FakeBackfill, recoverGaps: Bool = true) async throws -> (String, FakeBackfill) {
     let root = try tempRoot()
     let me = PushSource(); let engine = PushEngine()
     let controller = SessionController(sources: [.me: me], engine: engine, trackWriter: FakeTracks(),
@@ -813,7 +813,7 @@ private func sessionWithOneDropout(_ backfill: FakeBackfill) async throws -> (St
     try await Task.sleep(for: .milliseconds(400))
     engine.continuation?.yield(TranscriptSegment(channel: .me, start: 70, end: 75, text: "After the gap."))
     try await Task.sleep(for: .milliseconds(200))
-    await controller.stop(reason: .user)
+    await controller.stop(reason: .user, recoverGaps: recoverGaps)
     return (try String(contentsOf: folder.transcriptURL, encoding: .utf8), backfill)
 }
 
@@ -981,4 +981,35 @@ private struct DelayedFinalizationTracks: TrackWriting {
     let saved = try SessionState.decoder.decode(SessionState.self, from: Data(contentsOf: folder.stateURL))
     #expect(saved.durationSeconds == 30)
     #expect(saved.stoppedAt == Date(timeIntervalSince1970: 1030))
+}
+
+@Test func anAutomaticSessionRecordsItsSourceAndItsTrueEnd() async throws {
+    let root = try tempRoot()
+    let started = Date(timeIntervalSince1970: 1_756_830_612)
+    let controller = SessionController(sources: [.me: FakeSource([]), .them: FakeSource([])], engine: FakeEngine(), trackWriter: FakeTracks(),
+                                       shotSource: NoShotSource(), now: { started.addingTimeInterval(100) }, hostNow: { 0 }, secondsPerHostTick: 1)
+    var automatic = config(root: root)
+    automatic.source = .teams
+    let folder = try await controller.start(config: automatic)
+    #expect(try String(contentsOf: folder.transcriptURL, encoding: .utf8).hasPrefix("# Meeting "))
+    await controller.stop(reason: .callEnded, at: started.addingTimeInterval(160))
+    let state = try SessionState.decoder.decode(SessionState.self, from: Data(contentsOf: folder.stateURL))
+    #expect(state.source == .teams && state.stopReason == .callEnded && state.counts.shots == 0)
+    #expect(state.durationSeconds == 60)
+}
+
+@Test func aStopTimeBeforeTheStartIsNotBelieved() async throws {
+    let root = try tempRoot()
+    let started = Date(timeIntervalSince1970: 1_756_830_612)
+    let controller = SessionController(sources: [.room: FakeSource([])], engine: FakeEngine(), trackWriter: FakeTracks(),
+                                       shotSource: FakeShots(), now: { started }, hostNow: { 0 }, secondsPerHostTick: 1)
+    let folder = try await controller.start(config: config(root: root, mode: .room))
+    await controller.stop(reason: .callEnded, at: started.addingTimeInterval(-50))
+    let state = try SessionState.decoder.decode(SessionState.self, from: Data(contentsOf: folder.stateURL))
+    #expect(state.durationSeconds == 0 && state.stoppedAt == started)
+}
+
+@Test func aSessionAboutToBeDeletedIsNotReread() async throws {
+    let (_, backfill) = try await sessionWithOneDropout(FakeBackfill(), recoverGaps: false)
+    #expect(backfill.asked.isEmpty)
 }

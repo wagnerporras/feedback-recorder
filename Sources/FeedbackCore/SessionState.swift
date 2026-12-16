@@ -1,7 +1,13 @@
 import Foundation
 
 public enum RecordingState: String, Codable, Sendable { case recording, stopped }
-public enum StopReason: String, Codable, Sendable { case user, silence, error, crash }
+public enum StopReason: String, Codable, Sendable { case user, silence, error, crash
+    /// An automatic recording whose call ended, or that reached the safety limit.
+    case callEnded, timeLimit
+}
+
+/// What started a session by itself. Sessions started by hand have none.
+public enum SessionSource: String, Codable, Sendable { case teams }
 
 public struct InputDevice: Codable, Sendable, Equatable {
     public var name: String
@@ -24,7 +30,7 @@ public struct SessionCounts: Codable, Sendable, Equatable {
 
 public struct SessionState: Codable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
-        case version, state, startedAt, stoppedAt, stopReason, mode, input, systemAudio, heard, engine, counts, durationSeconds, appVersion
+        case version, state, startedAt, stoppedAt, stopReason, mode, input, systemAudio, heard, engine, counts, durationSeconds, appVersion, source
     }
 
     public var version = 1
@@ -43,10 +49,12 @@ public struct SessionState: Codable, Sendable, Equatable {
     public var counts = SessionCounts()
     public var durationSeconds = 0
     public var appVersion: String
+    public var source: SessionSource?
 
-    public init(startedAt: Date, mode: SessionMode, input: InputDevice, systemAudio: Bool, engine: EngineInfo, appVersion: String) {
+    public init(startedAt: Date, mode: SessionMode, input: InputDevice, systemAudio: Bool, engine: EngineInfo, appVersion: String,
+                source: SessionSource? = nil) {
         self.startedAt = startedAt; self.mode = mode; self.input = input
-        self.systemAudio = systemAudio; self.engine = engine; self.appVersion = appVersion
+        self.systemAudio = systemAudio; self.engine = engine; self.appVersion = appVersion; self.source = source
     }
 
     public mutating func stop(reason: StopReason, at date: Date) {
@@ -81,5 +89,6 @@ extension SessionState {
         try c.encode(counts, forKey: .counts)
         try c.encode(durationSeconds, forKey: .durationSeconds)
         try c.encode(appVersion, forKey: .appVersion)
+        try c.encodeIfPresent(source, forKey: .source)
     }
 }

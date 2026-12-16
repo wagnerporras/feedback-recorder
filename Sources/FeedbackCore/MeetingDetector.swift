@@ -1,0 +1,117 @@
+import Foundation
+
+/// Every threshold that decides what counts as a Teams call.
+public struct MeetingRule: Sendable, Equatable {
+    public var bundleID = "com.microsoft.teams2"
+    /// How long Teams must use the microphone before a call is taken to have begun.
+    public var startAfter: TimeInterval
+    /// How long Teams must use neither microphone nor speaker, and hold no power assertion, before
+    /// the call is taken to have ended. Covers a device change.
+    public var endAfter: TimeInterval
+    /// How long a call may go on without the microphone while something else says it is still there,
+    /// such as a call on hold.
+    public var holdLimit: TimeInterval
+    /// The longest an automatic recording may run.
+    public var maximumDuration: TimeInterval
+
+    public init(startAfter: TimeInterval = 5, endAfter: TimeInterval = 20, holdLimit: TimeInterval = 3600,
+                maximumDuration: TimeInterval = 4 * 3600) {
+        self.startAfter = startAfter; self.endAfter = endAfter
+        self.holdLimit = holdLimit; self.maximumDuration = maximumDuration
+    }
+
+    func owns(_ candidate: String?) -> Bool {
+        guard let candidate else { return false }
+        return candidate == bundleID || candidate.hasPrefix(bundleID + ".")
+    }
+
+    /// Only the microphone begins a call: a ringing call uses the speaker alone.
+    func begins(_ signal: MeetingSignal) -> Bool { signal.microphone }
+    func continues(_ signal: MeetingSignal) -> Bool { signal.microphone || signal.speaker || signal.powerAssertion }
+}
+
+/// One process as Core Audio reports it.
+public struct ProcessAudio: Sendable, Equatable {
+    public var bundleID: String?
+    public var input: Bool
+    public var output: Bool
+    public init(bundleID: String?, input: Bool, output: Bool) {
+        self.bundleID = bundleID; self.input = input; self.output = output
+    }
+}
+
+/// What Teams, and only Teams, is using at one moment.
+public struct MeetingSignal: Sendable, Equatable {
+    public var microphone: Bool
+    public var speaker: Bool
+    public var powerAssertion: Bool
+    public init(microphone: Bool = false, speaker: Bool = false, powerAssertion: Bool = false) {
+        self.microphone = microphone; self.speaker = speaker; self.powerAssertion = powerAssertion
+    }
+    public init(processes: [ProcessAudio], powerAssertion: Bool, rule: MeetingRule) {
+        let teams = processes.filter { rule.owns($0.bundleID) }
+        self.init(microphone: teams.contains(where: \.input), speaker: teams.contains(where: \.output), powerAssertion: powerAssertion)
+    }
+}
+
+/// Turns samples into calls. Times are seconds on a clock that keeps counting while the Mac sleeps.
+public struct MeetingDetector: Sendable {
+    public struct Call: Sendable, Equatable { public let id: Int }
+
+    private enum State: Sendable {
+        case idle
+        case beginning(since: TimeInterval)
+        case inCall(Call, microphoneOffSince: TimeInterval?, quietSince: TimeInterval?)
+    }
+
+    public let rule: MeetingRule
+    private var state = State.idle
+    private var lastSampleAt: TimeInterval?
+    private var nextID = 1
+    /// When the most recently ended call was last known to be using the microphone or speaker.
+    public private(set) var lastEndedAt: TimeInterval?
+
+    public init(rule: MeetingRule) { self.rule = rule }
+
+    public var call: Call? {
+        if case .inCall(let call, _, _) = state { return call }
+        return nil
+    }
+
+    /// `nil` means the state could not be read; it changes nothing by itself.
+    public mutating func observe(_ signal: MeetingSignal?, at time: TimeInterval) {
+        // Samples stop while the Mac sleeps. A call cannot have continued through a long gap.
+        if let last = lastSampleAt, time - last > rule.endAfter {
+            if case .inCall(_, let microphoneOffSince, let quietSince) = state {
+                lastEndedAt = quietSince ?? microphoneOffSince ?? last
+            }
+            state = .idle
+        }
+        guard let signal else { return }
+        lastSampleAt = time
+
+        switch state {
+        case .idle:
+            if rule.begins(signal) { state = .beginning(since: time) }
+        case .beginning(let since):
+            if !rule.begins(signal) {
+                state = .idle
+            } else if time - since >= rule.startAfter {
+                state = .inCall(Call(id: nextID), microphoneOffSince: nil, quietSince: nil)
+                nextID += 1
+            }
+        case .inCall(let call, let microphoneOffSince, let quietSince):
+            let off = signal.microphone ? nil : microphoneOffSince ?? time
+            let quiet = rule.continues(signal) ? nil : quietSince ?? time
+            if let quiet, time - quiet >= rule.endAfter {
+                lastEndedAt = quiet
+                state = .idle
+            } else if let off, time - off >= rule.holdLimit {
+                lastEndedAt = off
+                state = .idle
+            } else {
+                state = .inCall(call, microphoneOffSince: off, quietSince: quiet)
+            }
+        }
+    }
+}

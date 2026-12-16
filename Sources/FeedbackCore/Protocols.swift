@@ -63,6 +63,15 @@ public protocol ShotSource: Sendable {
     func stop()
 }
 
+/// Collects no images, for sessions nobody is copying screenshots into.
+public struct NoShotSource: ShotSource {
+    public init() {}
+    public func start(folder: SessionFolder, sessionTime: @escaping @Sendable () -> TimeInterval) -> AsyncStream<ScreenshotEvent> {
+        AsyncStream { $0.finish() }
+    }
+    public func stop() {}
+}
+
 public struct SessionConfig: Sendable {
     public var root: URL
     public var mode: SessionMode
@@ -77,11 +86,13 @@ public struct SessionConfig: Sendable {
     public var engineInfo: EngineInfo
     public var appVersion: String
     public var timeZone: TimeZone
+    public var source: SessionSource?
     public init(root: URL, mode: SessionMode, input: InputDevice, locale: String, vocabulary: [String],
                 vocabularyFileURL: URL?, silencePeriod: TimeInterval?, asymmetryPeriod: TimeInterval? = nil,
-                engineInfo: EngineInfo, appVersion: String, timeZone: TimeZone = .current) {
+                engineInfo: EngineInfo, appVersion: String, timeZone: TimeZone = .current,
+                source: SessionSource? = nil) {
         self.root = root; self.mode = mode; self.input = input; self.locale = locale; self.vocabulary = vocabulary
         self.vocabularyFileURL = vocabularyFileURL; self.silencePeriod = silencePeriod; self.asymmetryPeriod = asymmetryPeriod
-        self.engineInfo = engineInfo; self.appVersion = appVersion; self.timeZone = timeZone
+        self.engineInfo = engineInfo; self.appVersion = appVersion; self.timeZone = timeZone; self.source = source
     }
 }

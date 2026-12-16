@@ -20,10 +20,11 @@ public struct SessionHeader: Sendable, Equatable {
         self.title = title; self.mode = mode; self.inputName = inputName; self.startedText = startedText
     }
 
-    public static func make(startedAt: Date, mode: SessionMode, inputName: String, timeZone: TimeZone = .current) -> SessionHeader {
+    public static func make(startedAt: Date, mode: SessionMode, inputName: String, source: SessionSource? = nil,
+                            timeZone: TimeZone = .current) -> SessionHeader {
         let f = DateFormatter(); f.timeZone = timeZone; f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd HH:mm"
-        let title = "Feedback session \(f.string(from: startedAt))"
+        let title = "\(source == nil ? "Feedback session" : "Meeting") \(f.string(from: startedAt))"
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return SessionHeader(title: title, mode: mode, inputName: inputName, startedText: f.string(from: startedAt))
     }
