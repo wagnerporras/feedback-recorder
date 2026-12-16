@@ -131,6 +131,16 @@ func withNothingPlayingTheMicrophonePassesThroughWhole(played: [Float]?) {
     #expect(share(out, of: heard, 30..<40) < 0.03)
 }
 
+@Test(arguments: [0.0, 10])
+func aMutedMicrophoneTeachesNothingAboutTheEcho(mutedFrom: Double) {
+    let played = voice(seconds: 30, level: -23, seed: 1)
+    var heard = echo(played, coupling: -5)
+    let muted = Int(mutedFrom * rate)..<Int((mutedFrom + 12) * rate)
+    heard.replaceSubrange(muted, with: silence(12))
+    let out = gated(microphone: heard, played: played)
+    #expect(share(out, of: heard, (mutedFrom + 12)..<(mutedFrom + 18)) < 0.03)
+}
+
 @Test func theRecognisersIntegerFormatWorksToo() {
     let played = voice(seconds: 15, level: -23, seed: 1)
     let heard = mix(echo(played, coupling: -5), silence(17))

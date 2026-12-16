@@ -23,6 +23,8 @@ public final class EchoGate {
         /// Band level below which nothing counts as playing.
         static let playingFloor: Float = -45
         static let microphoneFloor: Float = -60
+        /// Level below which the microphone is switched off rather than quiet.
+        static let microphoneSilent: Float = -75
         /// The echo's distance is the median over this many recent playing frames.
         static let learnedFrames = 400
         static let learnedMinimum = 50
@@ -150,7 +152,8 @@ public final class EchoGate {
             frames[index].speaking = true
             return
         }
-        if let now = played[frame.slot], Self.sum(now) > Tuning.playingFloor { learn(zip(frame.bands, lingering).map(-)) }
+        if let now = played[frame.slot], Self.sum(now) > Tuning.playingFloor,
+           Self.sum(frame.bands) > Tuning.microphoneSilent { learn(zip(frame.bands, lingering).map(-)) }
         let clear = zip(frame.bands, zip(lingering, distance)).count { level, echo in
             level - Self.sum([echo.0 + echo.1, Tuning.microphoneFloor]) > Tuning.margin
         }
