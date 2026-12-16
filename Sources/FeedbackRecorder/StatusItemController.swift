@@ -9,6 +9,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var stopping = false
     private var shotCount = 0
     private var inputName = ""
+    private var recordingMeeting = false
+    /// Automatic recording is on but macOS will not show its start notification.
+    var startNoticesHidden = false
     private var lastTitle = ""
     /// Live only while the menu is open: the header carries a running clock, and `menuNeedsUpdate`
     /// fires once per opening, so the item's title has to be rewritten in place.
@@ -65,7 +68,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         setIdle()
     }
 
-    func setRecording(inputName: String) {
+    func setRecording(inputName: String, meeting: Bool = false) {
+        recordingMeeting = meeting
         recordingSince = Date(); shotCount = 0; self.inputName = inputName
         levels = [:]
         repaintIcon()
@@ -234,7 +238,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private func updateTitle() {
         guard recordingSince != nil, !stopping else { return }
-        setTitle(" \(shotCount)")
+        // Meetings collect no images, so there is no count to show.
+        setTitle(recordingMeeting ? "" : " \(shotCount)")
     }
 
     /// Every assignment to the button's title relayouts the status item, so write it only when it
@@ -253,6 +258,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         if stopping { return "● Stopping…" }
         guard let since = recordingSince else { return "Feedback Recorder" }
         let elapsed = Timestamp.format(Date().timeIntervalSince(since))
+        if recordingMeeting { return "● Recording Teams call \(elapsed) · \(inputName)" }
         return "● Recording \(elapsed) · \(inputName) · \(shotCount) shots"
     }
 
@@ -300,6 +306,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             status.isEnabled = false
             menu.addItem(status)
             healthItem = status
+        }
+        if startNoticesHidden {
+            menu.addItem(action("⚠ Notifications are off: Teams calls record without a notice…", #selector(openNotificationSettings(_:))))
         }
         let toggleTitle = stopping ? "Stopping…" : (recording ? "Stop" : "Start")
         let toggle = NSMenuItem(title: toggleTitle, action: #selector(toggle(_:)), keyEquivalent: "")
@@ -356,6 +365,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let mi = NSMenuItem(title: title, action: selector, keyEquivalent: ""); mi.target = self; return mi
     }
 
+    @objc private func openNotificationSettings(_ sender: Any?) { SystemSettings.openNotifications() }
     @objc private func toggle(_ sender: Any?) { onToggle?() }
     @objc private func copyCommand(_ sender: Any?) { onCopyCommand?() }
     @objc private func chooseFeedbackAgent(_ sender: NSMenuItem) {

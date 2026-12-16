@@ -19,6 +19,7 @@ public struct SystemAudioReconnect: Sendable {
     private var running: OutputConfiguration?
     private var connected = false
     private var woke = false
+    private var playingSince: TimeInterval?
     private var lastCheck: (uptime: TimeInterval, continuous: TimeInterval)?
     private var delay = Self.firstDelay
     private var notBefore: TimeInterval = 0
@@ -32,17 +33,19 @@ public struct SystemAudioReconnect: Sendable {
     public mutating func failed() { connected = false }
 
     /// `uptime` stops while the Mac sleeps and `continuous` does not, so the two drifting apart
-    /// is how a sleep shows.
+    /// is how a sleep shows. `playing` says whether anything else is using the speaker: a tap
+    /// delivers nothing while nothing plays, so only then is missing audio a stall.
     public mutating func check(output: OutputConfiguration?, secondsSinceBuffer: TimeInterval,
-                               uptime: TimeInterval, continuous: TimeInterval) -> Reason? {
+                               uptime: TimeInterval, continuous: TimeInterval, playing: Bool = false) -> Reason? {
         if let last = lastCheck, (continuous - last.continuous) - (uptime - last.uptime) > 1 { woke = true }
         lastCheck = (uptime, continuous)
+        playingSince = playing ? playingSince ?? uptime : nil
         guard let output else { return nil }
 
         let reason: Reason
         if woke { reason = .woke }
         else if output != running || !connected { reason = .outputChanged }
-        else if secondsSinceBuffer >= Self.stallAfter { reason = .stalled }
+        else if secondsSinceBuffer >= Self.stallAfter, let playingSince, uptime - playingSince >= Self.stallAfter { reason = .stalled }
         else {
             if secondsSinceBuffer < 1 { delay = Self.firstDelay; notBefore = 0 }
             return nil
@@ -54,14 +57,16 @@ public struct SystemAudioReconnect: Sendable {
     }
 }
 
-/// Silence standing in for the time a tap was down. Transcript times follow the amount of audio
+/// Silence standing in for time in which a tap delivered nothing. Transcript times follow the amount of audio
 /// received, so an unfilled gap would shift every later line.
 public enum SilencePadding {
     static let maximumSeconds = 240
+    /// Shorter differences are jitter between buffers.
+    static let minimumSeconds = 0.25
 
     public static func chunks(channel: Channel, format: AVAudioFormat, from start: UInt64, to end: UInt64,
                               secondsPerHostTick: Double = ChannelClock.machSecondsPerTick()) -> [AudioChunk] {
-        guard end > start else { return [] }
+        guard end > start, Double(end - start) * secondsPerHostTick >= minimumSeconds else { return [] }
         var remaining = min(Double(end - start) * secondsPerHostTick, Double(maximumSeconds))
         var chunks: [AudioChunk] = []
         while remaining > 0 {

@@ -23,9 +23,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Set when termination is deferred, so whichever stop is in flight can answer AppKit from
     /// `didStop`. Checked and cleared on the main actor, so exactly one reply is ever sent.
     private var terminationPending = false
+    /// What started the live session, or nil when it was started by hand.
+    private var liveSource: SessionSource?
+    /// Whether the person asked for the stop in flight. An error can replace the reason the
+    /// session records, and a stop by hand has to hold for the call either way.
+    private var stoppedByHand = false
+    /// The session to delete once it has finished stopping.
+    private var discarding: SessionFolder?
+    private static let meetingRule = MeetingRule()
+    private var automation = MeetingAutomation(rule: meetingRule)
+    private var watcher: MeetingWatcher!
+    private var notificationResponder: NotificationResponder!
+    private var noticesCheckedAt: TimeInterval?
+    private var retentionTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.registerDefaults()
+        notificationResponder = NotificationResponder { [weak self] url in self?.declineMeeting(at: url) }
         Notifier.requestAuthorization()
         status = StatusItemController()
         status.hotkeyLabel = HotkeyController.describe(keyCode: Settings.hotkeyKeyCode, modifiers: Settings.hotkeyModifiers, displayKey: Settings.hotkeyDisplayKey)
@@ -35,6 +49,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             trackWriter: AudioTrackWriter(), shotSource: PasteboardShotSource(),
             backfill: WhisperBackfill(localeIdentifier: Settings.localeIdentifier))
         wireMenu()
+        watcher = MeetingWatcher(rule: Self.meetingRule) { [weak self] signal, time in self?.meetingTick(signal, at: time) }
+        updateWatcher()
         do {
             hotkey = try HotkeyController(keyCode: Settings.hotkeyKeyCode, modifiers: Settings.hotkeyModifiers) { [weak self] in
                 Task { @MainActor in self?.toggle() }
@@ -53,6 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Notifier.post(title: "Recovered \(report.recovered.count) interrupted session(s)", body: report.recovered.map(\.lastPathComponent).joined(separator: ", "))
             }
             for problem in report.problems { Notifier.post(title: "Feedback Recorder", body: problem) }
+            deleteOldMeetingAudio()
+            retentionTimer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.deleteOldMeetingAudio() }
+            }
         }
     }
 
@@ -108,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let session: SessionController = self.controller
                 Task { await session.setOnLevels(self.levelsHandler(for: session)) }
             },
+            onMeetingsChanged: { [weak self] in self?.updateWatcher() },
             onCaptureShortcut: { [weak self] capturing in
                 self?.capturingShortcut = capturing
                 self?.hotkey?.isEnabled = !capturing
@@ -173,6 +194,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch await controller.state {
             case .idle: await start()
             case .recording:
+                stoppedByHand = true
                 status.setStopping()
                 await controller.stop(reason: .user)
             case .starting, .stopping: break
@@ -180,21 +202,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func start() async {
+    private func start(source: SessionSource? = nil) async {
         // `toggle()` reads the controller's state and then awaits, and setup below awaits again
         // before the controller reaches `.recording`. Two presses inside that window would each
         // build a fresh controller, orphaning the first with a live microphone and a session
         // folder nothing can stop. The flag is set before the first await, so it excludes.
-        guard !starting, !terminationPending else { return }
+        // `isRecording` covers a session that started, by hand or with a call, while this one waited.
+        guard !starting, !isRecording, !terminationPending else { return }
         guard preflight != nil, !checkingAccess else {
             Notifier.post(title: "Preparing Feedback Recorder", body: "Wait for permission checks and speech model setup to finish, then start again.")
             return
         }
         starting = true
+        stoppedByHand = false
+        var started = false
         settingsWindow?.model.recordingActive = true
         defer {
             starting = false
             settingsWindow?.model.recordingActive = isRecording
+            if source != nil, !started { automation.startFailed() }
             if terminationPending && !isRecording {
                 terminationPending = false
                 NSApp.reply(toApplicationShouldTerminate: true)
@@ -211,9 +237,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let mode: SessionMode = Settings.captureSystemAudio ? .call : .room
+        // The other side of a call only ever arrives as system audio.
+        let mode: SessionMode = source != nil || Settings.captureSystemAudio ? .call : .room
         if mode == .call, preflight?.systemAudio == false {
-            Notifier.post(title: "Cannot start in call mode", body: "System audio recording is not permitted. Allow it in Privacy & Security or turn off Capture system audio for room mode.")
+            Notifier.post(title: "Cannot start in call mode", body: "System audio recording is not permitted. Allow it in Privacy & Security\(source == nil ? " or turn off Capture system audio for room mode" : "").")
             return
         }
         guard preflight?.microphone != false else {
@@ -239,11 +266,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { await self?.controller.addNote(note) }
             },
         ]
-        if mode == .call { sources[.them] = SystemAudioCapture() }
+        if mode == .call {
+            sources[.them] = SystemAudioCapture(reconnects: source != nil) { [weak self] note in
+                Task { await self?.controller.addNote(note) }
+            }
+        }
         // A fresh engine per session: SessionController.stop() may abandon a non-cooperative
         // engine.finish(), and reusing the instance would let that leaked call race the new session.
         let engine = AppleSpeechEngine(localeIdentifier: Settings.localeIdentifier)
-        let shots = PasteboardShotSource { [weak self] note in
+        let shots: any ShotSource = source != nil ? NoShotSource() : PasteboardShotSource { [weak self] note in
             Task { await self?.controller.addNote(note) }
         }
         let session = SessionController(sources: sources, engine: engine, trackWriter: AudioTrackWriter(), shotSource: shots,
@@ -267,18 +298,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         await session.setOnLevels(levelsHandler(for: session))
         let config = SessionConfig(root: Settings.sessionRoot, mode: mode, input: input, locale: Settings.localeIdentifier,
                                    vocabulary: Vocabulary.load(from: Settings.vocabularyURL), vocabularyFileURL: Settings.vocabularyURL,
-                                   silencePeriod: Settings.silencePeriod, asymmetryPeriod: Settings.asymmetryPeriod,
-                                   engineInfo: engine.engineInfo, appVersion: Settings.appVersion)
+                                   silencePeriod: source == nil ? Settings.silencePeriod : nil, asymmetryPeriod: Settings.asymmetryPeriod,
+                                   engineInfo: engine.engineInfo, appVersion: Settings.appVersion, source: source)
         isRecording = true
+        liveSource = source
         do {
             let folder = try await session.start(config: config)
+            started = true
             guard isRecording else { return }
             liveFolder = folder
             if let fallbackNote { await session.addNote(fallbackNote) }
             guard isRecording else { return }
-            status.setRecording(inputName: input.name)
-            Notifier.post(title: "Recording", body: "\(input.name) · system audio \(mode == .call ? "on" : "off")\(fallbackNote.map { " · " + $0 } ?? "")")
-            observeShots(folder: folder)
+            status.setRecording(inputName: input.name, meeting: source != nil)
+            if source != nil {
+                Notifier.postMeetingStarted(folder, inputName: input.name)
+            } else {
+                Notifier.post(title: "Recording", body: "\(input.name) · system audio \(mode == .call ? "on" : "off")\(fallbackNote.map { " · " + $0 } ?? "")")
+                observeShots(folder: folder)
+            }
             recordingsWindow?.refreshIfVisible()
             if terminationPending {
                 status.setStopping()
@@ -287,6 +324,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } catch {
             isRecording = false
             liveFolder = nil
+            liveSource = nil
+            updateWatcher()
             status.setIdle()
             Notifier.post(title: "Could not start", body: error.localizedDescription)
         }
@@ -366,27 +405,127 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard liveFolder == nil || liveFolder == folder else { return }
         liveFolder = nil
         isRecording = false
+        let source = liveSource
+        liveSource = nil
+        automation.recordingStopped(reason: stoppedByHand ? .user : reason, automatic: source != nil)
+        updateWatcher()
         settingsWindow?.model.recordingActive = false
-        recordingsWindow?.refreshIfVisible()
         shotPoller?.cancel(); shotPoller = nil
         status.setIdle()
+        if source != nil { finishMeeting(folder, reason: reason) } else { finishFeedback(folder, reason: reason) }
+        recordingsWindow?.refreshIfVisible()
+        if terminationPending {
+            terminationPending = false
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+    }
+
+    private func finishFeedback(_ folder: SessionFolder, reason: StopReason) {
         if Settings.copyCommandOnStop { copy(folder.feedbackCommand(for: Settings.feedbackAgent)) }
-        let why: String = switch reason {
+        let why = Self.describe(reason)
+        let detail = Settings.copyCommandOnStop
+            ? "\(Settings.feedbackAgent.displayName) feedback command copied"
+            : (reason == .error ? "Check the session for incomplete output" : "Recording saved")
+        Notifier.post(title: why, body: "\(detail) · \(folder.url.lastPathComponent)")
+    }
+
+    private static func describe(_ reason: StopReason) -> String {
+        switch reason {
         case .user: "Stopped"
         case .silence: "Stopped after prolonged silence"
         // `.crash` is written by `SessionRecovery` at the next launch, which reports through
         // Preflight's own notification and never reaches a stop callback.
         case .error, .crash: "Stopped after an error"
         case .callEnded: "Meeting recorded"
-        case .timeLimit: "Stopped at the time limit"
+        case .timeLimit: "Stopped at the \(Int(meetingRule.maximumDuration / 3600))-hour limit"
         }
-        let detail = Settings.copyCommandOnStop
-            ? "\(Settings.feedbackAgent.displayName) feedback command copied"
-            : (reason == .error ? "Check the session for incomplete output" : "Recording saved")
-        Notifier.post(title: why, body: "\(detail) · \(folder.url.lastPathComponent)")
-        if terminationPending {
-            terminationPending = false
-            NSApp.reply(toApplicationShouldTerminate: true)
+    }
+
+    // MARK: Teams calls
+
+    /// Watches while the setting is on, and until the end of a call already being recorded.
+    private func updateWatcher() {
+        watcher.setRunning(Settings.recordTeamsCalls || liveSource != nil)
+        if !Settings.recordTeamsCalls { status.startNoticesHidden = false }
+        noticesCheckedAt = nil
+    }
+
+    private func meetingTick(_ signal: MeetingSignal?, at time: TimeInterval) {
+        checkNotices(at: time)
+        let recorder: MeetingAutomation.Recorder
+        if starting || terminationPending || checkingAccess || preflight == nil { recorder = .unavailable }
+        else if isRecording { recorder = liveSource == nil ? .manual : .automatic }
+        else { recorder = .idle }
+        switch automation.tick(signal, at: time, enabled: Settings.recordTeamsCalls, recorder: recorder) {
+        case .start:
+            Task { await start(source: .teams) }
+        case .stop(let reason, let secondsAgo):
+            status.setStopping()
+            let session: SessionController = controller
+            Task { await session.stop(reason: reason, at: Date().addingTimeInterval(-secondsAgo)) }
+        case nil:
+            break
+        }
+    }
+
+    private func checkNotices(at time: TimeInterval) {
+        if let last = noticesCheckedAt, time - last < 10 { return }
+        noticesCheckedAt = time
+        Task {
+            let shown = await Notifier.areShown()
+            status.startNoticesHidden = Settings.recordTeamsCalls && !shown
+        }
+    }
+
+    private func finishMeeting(_ folder: SessionFolder, reason: StopReason) {
+        Notifier.removeMeetingStarted(folder)
+        if discarding == folder {
+            discarding = nil
+            deleteMeeting(folder)
+            return
+        }
+        do {
+            let copy = try MeetingTranscript.copy(folder, to: Settings.transcriptsFolder)
+            Notifier.post(title: Self.describe(reason), body: "Transcript saved as \(copy.lastPathComponent)")
+        } catch {
+            Notifier.post(title: "Meeting transcript not copied",
+                          body: "The recording is intact in \(folder.url.lastPathComponent). \(error.localizedDescription)")
+        }
+    }
+
+    /// "Don't record this one": stops the session the notification was about if it is the live one,
+    /// and deletes that session and no other.
+    private func declineMeeting(at url: URL) {
+        let folder = SessionFolder(url: url)
+        guard let liveFolder, liveFolder.url.path == url.path, liveSource != nil else {
+            deleteMeeting(folder)
+            return
+        }
+        discarding = liveFolder
+        stoppedByHand = true
+        status.setStopping()
+        let session: SessionController = controller
+        Task { await session.stop(reason: .user, recoverGaps: false) }
+    }
+
+    private func deleteMeeting(_ folder: SessionFolder) {
+        Notifier.removeMeetingStarted(folder)
+        do {
+            try MeetingDisposal.discard(folder, roots: Settings.recordingRoots, transcripts: Settings.transcriptsFolder)
+            Notifier.post(title: "Recording deleted", body: "Nothing from \(folder.url.lastPathComponent) was kept.")
+        } catch {
+            Notifier.post(title: "Recording stopped but not deleted", body: "\(folder.url.lastPathComponent): \(error.localizedDescription)")
+        }
+        recordingsWindow?.refreshIfVisible()
+    }
+
+    private func deleteOldMeetingAudio() {
+        guard let days = Settings.meetingAudioDays else { return }
+        let roots = Settings.recordingRoots
+        Task.detached(priority: .utility) {
+            let result = MeetingAudioRetention.sweep(roots: roots, days: days)
+            guard !result.problems.isEmpty else { return }
+            Notifier.post(title: "Old meeting audio not deleted", body: result.problems.joined(separator: "\n"))
         }
     }
 

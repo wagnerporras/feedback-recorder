@@ -14,6 +14,11 @@ final class SettingsPanelModel: ObservableObject {
     @Published var accessError: String?
     @Published var microphoneStatus = "Not checked"
     @Published var notificationStatus = "Not checked"
+    @Published var noticesShown = true
+    @Published var launchesAtLogin = false
+    @Published var loginNeedsApproval = false
+    @Published var loginError: String?
+    let onMeetingsChanged: () -> Void
     let onMetersChanged: () -> Void
     let onCaptureShortcut: (Bool) -> Void
     private let changeShortcut: (RecordingShortcut, String?) throws -> String
@@ -21,11 +26,13 @@ final class SettingsPanelModel: ObservableObject {
 
     init(hotkeyLabel: String, accessReport: Preflight.Report?, recordingActive: Bool,
          onMetersChanged: @escaping () -> Void,
+         onMeetingsChanged: @escaping () -> Void,
          onCaptureShortcut: @escaping (Bool) -> Void,
          onShortcutChange: @escaping (RecordingShortcut, String?) throws -> String,
          onCheckAccess: @escaping () async throws -> Preflight.Report) {
         self.hotkeyLabel = hotkeyLabel; self.accessReport = accessReport; self.recordingActive = recordingActive
-        self.onMetersChanged = onMetersChanged; self.onCaptureShortcut = onCaptureShortcut
+        self.onMetersChanged = onMetersChanged; self.onMeetingsChanged = onMeetingsChanged
+        self.onCaptureShortcut = onCaptureShortcut
         self.changeShortcut = onShortcutChange; self.checkAccess = onCheckAccess
     }
 
@@ -54,6 +61,19 @@ final class SettingsPanelModel: ObservableObject {
         case .notDetermined: notificationStatus = "Not requested (optional)"
         @unknown default: notificationStatus = "Unknown"
         }
+        noticesShown = await Notifier.areShown()
+        refreshLoginItem()
+    }
+
+    func setLaunchesAtLogin(_ on: Bool) {
+        loginError = nil
+        do { try LoginItem.set(on) } catch { loginError = error.localizedDescription }
+        refreshLoginItem()
+    }
+
+    private func refreshLoginItem() {
+        launchesAtLogin = LoginItem.isOn
+        loginNeedsApproval = LoginItem.needsApproval
     }
 
     func recheckAccess() async {

@@ -20,7 +20,7 @@ public struct MeetingRule: Sendable, Equatable {
         self.holdLimit = holdLimit; self.maximumDuration = maximumDuration
     }
 
-    func owns(_ candidate: String?) -> Bool {
+    public func owns(_ candidate: String?) -> Bool {
         guard let candidate else { return false }
         return candidate == bundleID || candidate.hasPrefix(bundleID + ".")
     }

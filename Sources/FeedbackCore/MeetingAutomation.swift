@@ -51,9 +51,13 @@ public struct MeetingAutomation: Sendable {
     }
 
     /// Reports a finished session of either kind. Stopping by hand, or an automatic session that
-    /// failed, holds for the call in progress.
+    /// failed, holds for the call it was about.
     public mutating func recordingStopped(reason: StopReason, automatic: Bool) {
-        if reason == .user || (automatic && reason == .error) { declined = detector.call?.id ?? declined }
+        if reason == .user {
+            declined = detector.call?.id ?? declined
+        } else if automatic, reason == .error {
+            declined = session?.call ?? declined
+        }
         if automatic { session = nil }
     }
 

@@ -37,11 +37,20 @@ private let headset = OutputConfiguration(deviceUID: "headset", sampleRate: 48_0
     var policy = SystemAudioReconnect()
     policy.built(speakers)
     var attempts: [Int] = []
-    for t in 0..<60 where policy.check(output: speakers, secondsSinceBuffer: Double(t), uptime: Double(t), continuous: Double(t)) == .stalled {
+    for t in 0..<60 where policy.check(output: speakers, secondsSinceBuffer: Double(t), uptime: Double(t), continuous: Double(t), playing: true) == .stalled {
         attempts.append(t)
         policy.built(speakers)
     }
     #expect(attempts == [5, 7, 11, 19, 35])
+}
+
+@Test func silenceIsNotAStallWhileNothingIsPlaying() {
+    var policy = SystemAudioReconnect()
+    policy.built(speakers)
+    #expect(policy.check(output: speakers, secondsSinceBuffer: 60, uptime: 60, continuous: 60, playing: false) == nil)
+    // Playback has only just begun, so the tap has had no time to deliver any of it yet.
+    #expect(policy.check(output: speakers, secondsSinceBuffer: 61, uptime: 61, continuous: 61, playing: true) == nil)
+    #expect(policy.check(output: speakers, secondsSinceBuffer: 66, uptime: 66, continuous: 66, playing: true) == .stalled)
 }
 
 @Test func aFailedReconnectIsRetriedWithGrowingDelaysUntilItWorks() {
@@ -76,6 +85,7 @@ private let headset = OutputConfiguration(deviceUID: "headset", sampleRate: 48_0
 @Test func paddingIsBoundedAndIgnoresGapsTooSmallToMatter() {
     let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
     #expect(SilencePadding.chunks(channel: .them, format: format, from: 100, to: 100, secondsPerHostTick: 1).isEmpty)
+    #expect(SilencePadding.chunks(channel: .them, format: format, from: 100, to: 120, secondsPerHostTick: 0.01).isEmpty)
     #expect(SilencePadding.chunks(channel: .them, format: format, from: 100, to: 90, secondsPerHostTick: 1).isEmpty)
     #expect(SilencePadding.chunks(channel: .them, format: format, from: 0, to: 100_000, secondsPerHostTick: 1).count == SilencePadding.maximumSeconds)
 }

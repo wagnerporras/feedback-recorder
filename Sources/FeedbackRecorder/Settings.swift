@@ -25,6 +25,10 @@ enum Settings {
         static let hotkeyKeyCode = "hotkeyKeyCode"
         static let hotkeyModifiers = "hotkeyModifiers"
         static let hotkeyDisplayKey = "hotkeyDisplayKey"
+        static let recordTeamsCalls = "recordTeamsCalls"
+        static let transcriptsFolder = "transcriptsFolder"
+        static let deleteMeetingAudio = "deleteMeetingAudio"
+        static let meetingAudioDays = "meetingAudioDays"
     }
 
     static func registerDefaults() {
@@ -39,6 +43,10 @@ enum Settings {
             Key.copyCommandOnStop: true,
             Key.hotkeyKeyCode: Int(kVK_ANSI_R),
             Key.hotkeyModifiers: Int(controlKey | optionKey | cmdKey),
+            Key.recordTeamsCalls: false,
+            Key.transcriptsFolder: defaultTranscriptsFolder.path,
+            Key.deleteMeetingAudio: false,
+            Key.meetingAudioDays: 30,
         ])
     }
 
@@ -57,6 +65,17 @@ enum Settings {
     static var recordingRoots: [URL] {
         let paths = (defaults.stringArray(forKey: Key.previousSessionRoots) ?? []) + [defaultSessionRoot.path, sessionRoot.path]
         return Array(Set(paths)).sorted().map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
+    static var defaultTranscriptsFolder: URL { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("MeetingTranscripts", isDirectory: true) }
+    static var transcriptsFolder: URL {
+        URL(fileURLWithPath: defaults.string(forKey: Key.transcriptsFolder) ?? defaultTranscriptsFolder.path, isDirectory: true)
+    }
+    static var recordTeamsCalls: Bool { defaults.bool(forKey: Key.recordTeamsCalls) }
+    /// How long meeting audio is kept, or nil to keep it.
+    static var meetingAudioDays: Int? {
+        let days = defaults.integer(forKey: Key.meetingAudioDays)
+        return defaults.bool(forKey: Key.deleteMeetingAudio) && days > 0 ? days : nil
     }
 
     static var hotkeyDisplayKey: String? { defaults.string(forKey: Key.hotkeyDisplayKey) }

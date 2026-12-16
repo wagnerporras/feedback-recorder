@@ -146,3 +146,12 @@ private struct Simulation {
     s.run(talking, seconds: 10)
     #expect(s.log == ["start@6", "stop callEnded@60", "start@7266"])
 }
+
+@Test func anErrorWhileTheNextCallIsAlreadyOnDoesNotHoldForTheNextCall() {
+    var s = Simulation(); s.performs = false
+    s.run(talking, seconds: 6); s.recorder = .unavailable
+    s.run(idle, seconds: 25); s.run(talking, seconds: 10)
+    s.automation.recordingStopped(reason: .error, automatic: true); s.recorder = .idle
+    s.run(talking, seconds: 1)
+    #expect(s.log == ["start@6", "start@42"])
+}
