@@ -89,3 +89,13 @@ private let headset = OutputConfiguration(deviceUID: "headset", sampleRate: 48_0
     #expect(SilencePadding.chunks(channel: .them, format: format, from: 100, to: 90, secondsPerHostTick: 1).isEmpty)
     #expect(SilencePadding.chunks(channel: .them, format: format, from: 0, to: 100_000, secondsPerHostTick: 1).count == SilencePadding.maximumSeconds)
 }
+
+@Test func aChangeInTheTappedProcessesReconnects() {
+    var policy = SystemAudioReconnect()
+    policy.built(OutputConfiguration(deviceUID: "speakers", sampleRate: 48_000, tapped: [1, 2]))
+    let more = OutputConfiguration(deviceUID: "speakers", sampleRate: 48_000, tapped: [1, 2, 3])
+    #expect(policy.check(output: more, secondsSinceBuffer: 0, uptime: 1, continuous: 1) == .processesChanged)
+    policy.built(more)
+    let both = OutputConfiguration(deviceUID: "headset", sampleRate: 48_000, tapped: [1])
+    #expect(policy.check(output: both, secondsSinceBuffer: 0, uptime: 10, continuous: 10) == .outputChanged)
+}

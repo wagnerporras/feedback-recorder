@@ -78,6 +78,8 @@ public struct ChannelHealth: Sendable {
     /// How long one side may stay silent while the other talks before that is worth raising.
     /// `nil` switches the rule off.
     public let asymmetryPeriod: TimeInterval?
+    /// Sides for which silence is normal, such as someone listening to a meeting.
+    public let mayStayQuiet: Set<Channel>
     /// How far above its own noise floor a buffer has to be to count as speech-level audio.
     public let speechMarginDB: Double
     /// How fast the floor estimate drifts upward when levels stay above it, in dB per second of
@@ -122,7 +124,8 @@ public struct ChannelHealth: Sendable {
                 floorRiseDBPerSecond: Double = 2, armSeconds: TimeInterval = 3,
                 armWindow: TimeInterval = 60, armOnsets: Int = 3,
                 otherSpeechSeconds: TimeInterval = 30, noTranscriptSeconds: TimeInterval = 45,
-                meterRangeDB: Double = 25) {
+                meterRangeDB: Double = 25, mayStayQuiet: Set<Channel> = []) {
+        self.mayStayQuiet = mayStayQuiet
         self.channels = channels; self.asymmetryPeriod = asymmetryPeriod
         self.speechMarginDB = speechMarginDB; self.floorRiseDBPerSecond = floorRiseDBPerSecond
         self.armSeconds = armSeconds; self.armWindow = armWindow; self.armOnsets = armOnsets
@@ -273,13 +276,13 @@ public struct ChannelHealth: Sendable {
         // A side nobody has been heard on, in a session that has two of them, once the other side
         // has carried the conversation for long enough that the absence cannot be a lull. The tap
         // may be recording exactly what reaches it and still be recording half a conversation.
-        for channel in channels where !heard.contains(channel) {
+        for channel in channels where !heard.contains(channel) && !mayStayQuiet.contains(channel) {
             guard let other = other(of: channel), heard.contains(other) else { continue }
             if time >= period, transcribedSeconds[other, default: 0] >= otherSpeechSeconds {
                 changes += update(.oneSidedRecording, on: channel, true)
             }
         }
-        for channel in channels where heard.contains(channel) {
+        for channel in channels where heard.contains(channel) && !mayStayQuiet.contains(channel) {
             // A side that has stopped delivering is already reported as such; saying it is also
             // silent would be the same failure twice.
             guard let other = other(of: channel), issues[channel]?.contains(.noAudio) != true else { continue }

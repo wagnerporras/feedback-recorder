@@ -37,7 +37,9 @@ Detected transcript gaps can be reread using an optional local transcription pro
 
 `MeetingAutomation` compares the call with what the recorder is doing on every sample, rather than reacting once to each change. A call that ends while a session is starting, or begins while one is finalizing, is settled on a later sample. A stop by hand declines the call at the moment it is asked for, and the decline carries over a sleep or an app launch within a minute of the same call. Both are pure values driven by tests with synthetic samples and times.
 
-`SystemAudioReconnect` decides when the system-audio tap must be rebuilt: a changed output device or rate, a wake, or missing audio while something is playing. Gaps are filled with silence because transcript times follow the amount of audio received.
+`SystemAudioReconnect` decides when the system-audio tap must be rebuilt: a changed output device or rate, a change in the app's processes, a wake, or missing audio while something is playing. Gaps are filled with silence because transcript times follow the amount of audio received.
+
+Two things would put everyone in both tracks. A tap of all processes also records an audio mixer that plays the microphone back, so a meeting's tap takes only the Teams app's processes. Loudspeakers put the other side into the microphone; `EchoGate` removes that before transcription. Speakers distort too much for the echo to be subtracted, but its level stays a steady distance below what was played, so the gate learns that distance per frequency band and opens only for sound clearly above it. It returns every sample, muted or not, because transcript times are counted in samples. The saved track is not gated.
 
 Copying a transcript, discarding a session and deleting old audio each check `source` in `session.json` first, so none of them can act on a recording started by hand. A copy is written to a hidden file and moved into place with a rename that fails if the name is taken.
 

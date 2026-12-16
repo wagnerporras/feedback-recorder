@@ -57,9 +57,10 @@ Use a Teams meeting you are alone in (Meet now), or a colleague who has agreed. 
 3. Let an incoming call ring unanswered: no recording may start. Mute for two minutes, and hold and resume a call: it must stay one session.
 4. Choose **Don’t record this one** from the banner, and on another call from Notification Center. The session folder must be gone, no transcript copied, other sessions untouched, and that call not recorded again. The next call must be.
 5. Stop with the shortcut during a call: it must not start again until the next call. Start a recording by hand before and during a call: it must keep running after the call, collect copied images, and not be copied to the transcripts folder.
-6. During a call, switch the output between speakers, wired and Bluetooth headphones. `Them` must continue within a few seconds, with a note, and later lines must keep the right times. Play `audio/them.m4a` across the switch.
-7. During a call, sleep the Mac for 10 seconds, then for a minute. The first must continue the session; the second must end it at the time of sleep and start another if the call is still on. Repeat the second after declining the call: it must stay unrecorded.
-8. Leave one call and join another at once, after 10 seconds and after 30 seconds. Quit the app during a call and check that the session is finalized and copied. Open the app with a call already on: it must be recorded.
-9. Turn notifications off for the app: the menu and Settings must say so, and the icon must still show the recording. Turn them on and check that both messages go away.
-10. Turn on Launch at login, log out and in, and check that the app opens. Turn it off and check System Settings → General → Login Items.
-11. Make the transcripts folder unwritable and finish a call: a notification must explain it and the session must be intact.
+6. With a colleague, on loudspeakers and then on headphones: speak in turn, then at the same time. Speaking in turn, each sentence must appear once, yours under `Me` and theirs under `Them`. Repeat with an audio mixer running that plays the microphone back, if you use one. Alone in a call, `Them` must hold none of your words.
+7. During a call, switch the output between speakers, wired and Bluetooth headphones. `Them` must continue within a few seconds, with a note, and later lines must keep the right times. Play `audio/them.m4a` across the switch.
+8. During a call, sleep the Mac for 10 seconds, then for a minute. The first must continue the session; the second must end it at the time of sleep and start another if the call is still on. Repeat the second after declining the call: it must stay unrecorded.
+9. Leave one call and join another at once, after 10 seconds and after 30 seconds. Quit the app during a call and check that the session is finalized and copied. Open the app with a call already on: it must be recorded.
+10. Turn notifications off for the app: the menu and Settings must say so, and the icon must still show the recording. Turn them on and check that both messages go away.
+11. Turn on Launch at login, log out and in, and check that the app opens. Turn it off and check System Settings → General → Login Items.
+12. Make the transcripts folder unwritable and finish a call: a notification must explain it and the session must be intact.

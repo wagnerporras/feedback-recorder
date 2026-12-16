@@ -16,6 +16,17 @@ private func chunk(_ ch: Channel, hostTime: UInt64, level: Float) -> AudioChunk 
     return AudioChunk(channel: ch, buffer: b, hostTime: hostTime)
 }
 
+/// Repeatable noise rather than a constant level, for code that looks at the spectrum.
+private func chunk(_ ch: Channel, hostTime: UInt64, level: Float, noise: Float, seed: Int) -> AudioChunk {
+    let c = chunk(ch, hostTime: hostTime, level: level)
+    var state = UInt64(seed + 1) &* 0x9E37_79B9_7F4A_7C15
+    for i in 0..<1600 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        c.buffer.floatChannelData![0][i] += Float(Int32(truncatingIfNeeded: state >> 32)) / Float(Int32.max) * noise
+    }
+    return c
+}
+
 private func int16Chunk(_ ch: Channel, hostTime: UInt64, sample: Int16) -> AudioChunk {
     let b = AVAudioPCMBuffer(pcmFormat: int16Fmt, frameCapacity: 1600)!; b.frameLength = 1600
     for i in 0..<1600 { b.int16ChannelData![0][i] = sample }
@@ -1012,4 +1023,59 @@ private struct DelayedFinalizationTracks: TrackWriting {
 @Test func aSessionAboutToBeDeletedIsNotReread() async throws {
     let (_, backfill) = try await sessionWithOneDropout(FakeBackfill(), recoverGaps: false)
     #expect(backfill.asked.isEmpty)
+}
+
+/// Keeps the audio each side's transcriber was given and the audio that was saved.
+private final class LoudnessLog: TranscriptionEngine, TrackWriting, @unchecked Sendable {
+    private let lock = NSLock()
+    private var fedEnergy: [Channel: Double] = [:], savedEnergy: [Channel: Double] = [:]
+    private var fedFrames: [Channel: Int] = [:], savedFrames: [Channel: Int] = [:]
+    private var segments: AsyncStream<TranscriptSegment>.Continuation?
+    private func energy(_ b: AVAudioPCMBuffer) -> Double { (0..<Int(b.frameLength)).reduce(0) { $0 + pow(Double(b.floatChannelData![0][$1]), 2) } }
+    func fed(_ c: Channel) -> Double { lock.withLock { fedEnergy[c] ?? 0 } }
+    func frames(_ c: Channel) -> Int { lock.withLock { fedFrames[c] ?? 0 } }
+    func framesSaved(_ c: Channel) -> Int { lock.withLock { savedFrames[c] ?? 0 } }
+    func saved(_ c: Channel) -> Double { lock.withLock { savedEnergy[c] ?? 0 } }
+    func preferredFormat() async -> AVAudioFormat { fmt }
+    func start(channels: [Channel], vocabulary: [String]) async throws -> AsyncStream<TranscriptSegment> { AsyncStream { self.segments = $0 } }
+    func feed(_ chunk: AudioChunk) async {
+        let e = energy(chunk.buffer)
+        lock.withLock { fedEnergy[chunk.channel, default: 0] += e; fedFrames[chunk.channel, default: 0] += Int(chunk.buffer.frameLength) }
+    }
+    func start(channels: [Channel], format: AVAudioFormat, folder: SessionFolder) throws {}
+    func write(_ chunk: AudioChunk) throws { let e = energy(chunk.buffer); lock.withLock { savedEnergy[chunk.channel, default: 0] += e; savedFrames[chunk.channel, default: 0] += Int(chunk.buffer.frameLength) } }
+    func finish() async throws { segments?.finish() }
+}
+
+/// The far side speaks for 12 s through loudspeakers, so the microphone hears it too.
+@Test(arguments: [SessionSource.teams, nil])
+func anAutomaticMeetingDoesNotTranscribeTheOtherSideFromTheMicrophone(source: SessionSource?) async throws {
+    let log = LoudnessLog(), me = PushSource(), them = PushSource()
+    let controller = SessionController(sources: [.me: me, .them: them], engine: log, trackWriter: log, shotSource: NoShotSource(),
+                                       now: { Date(timeIntervalSince1970: 0) }, hostNow: { 0 }, secondsPerHostTick: 1 / 16_000)
+    var c = config(root: try tempRoot()); c.source = source
+    _ = try await controller.start(config: c)
+    for i in 0..<120 {
+        let loud: Float = i % 4 == 3 ? 0.002 : 0.1
+        them.continuation?.yield(chunk(.them, hostTime: UInt64(i * 1600), level: 0, noise: loud, seed: i))
+        me.continuation?.yield(chunk(.me, hostTime: UInt64(i * 1600), level: 0, noise: loud / 2, seed: i))
+        if i % 10 == 9 { await waitUntil { log.framesSaved(.me) == (i + 1) * 1600 && log.framesSaved(.them) == (i + 1) * 1600 } }
+    }
+    await waitUntil { log.framesSaved(.me) == 120 * 1600 && log.framesSaved(.them) == 120 * 1600 }
+    await controller.stop(reason: .callEnded)
+    #expect(log.frames(.me) == 120 * 1600)                         // the transcript's clock counts every sample
+    #expect(abs(log.saved(.me) / log.saved(.them) - 0.25) < 0.01)   // the saved track keeps what the microphone heard
+    let heard = log.fed(.me) / log.saved(.me)
+    if source == nil { #expect(heard > 0.99) } else { #expect(heard < 0.05) }
+}
+
+@Test func listeningForALongTimeIsNotAProblemInAnAutomaticMeeting() {
+    for quiet in [Set<Channel>(), [.me]] {
+        var health = ChannelHealth(channels: [.me, .them], asymmetryPeriod: 180, mayStayQuiet: quiet)
+        _ = health.observeSegment(channel: .me, start: 0, end: 2)
+        let changes = health.observeSegment(channel: .them, start: 2, end: 400)
+        #expect(changes.contains { $0.issue == .silentWhileOtherTalks && $0.channel == .me } == quiet.isEmpty)
+    }
+    var health = ChannelHealth(channels: [.me, .them], asymmetryPeriod: 180, mayStayQuiet: [.me])
+    #expect(health.observeSegment(channel: .me, start: 0, end: 400).contains { $0.issue == .oneSidedRecording && $0.channel == .them })
 }

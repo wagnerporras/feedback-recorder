@@ -33,6 +33,8 @@ public actor SessionController {
     /// reaches the caller even though it raises no issue.
     private var reportedHeard: Set<Channel> = []
     private var converters: [Channel: FormatConverter] = [:]
+    /// Keeps the other side of a meeting out of the microphone's transcript. Automatic sessions only.
+    private var echoGate: EchoGate?
     private var pumps: [Task<Void, Never>] = []
     private var segmentTask: Task<Void, Never>?
     private var shotTask: Task<Void, Never>?
@@ -126,7 +128,9 @@ public actor SessionController {
             self.clock = initialClock
             watchdog = SilenceWatchdog(channels: channels, period: config.silencePeriod, startTime: 0)
             rateMonitor = CaptureRateMonitor()
-            health = ChannelHealth(channels: channels, asymmetryPeriod: config.asymmetryPeriod)
+            let meeting = config.source != nil
+            echoGate = meeting ? EchoGate(secondsPerHostTick: secondsPerHostTick) : nil
+            health = ChannelHealth(channels: channels, asymmetryPeriod: config.asymmetryPeriod, mayStayQuiet: meeting ? [.me] : [])
             reportedHeard = []
             meterPeak = [:]
 
@@ -214,12 +218,12 @@ public actor SessionController {
         await shotTask?.value; shotTask = nil
         for (channel, converter) in converters {
             if let tail = try? converter.flush(), tail.frameLength > 0 {
-                let tailChunk = AudioChunk(channel: channel, buffer: tail, hostTime: hostNow())
-                await writeAudio(tailChunk)
-                await engine.feed(tailChunk)
+                await finishTail(AudioChunk(channel: channel, buffer: tail, hostTime: hostNow()))
             }
         }
         converters = [:]
+        for held in echoGate?.flush() ?? [] { await engine.feed(held.chunk) }
+        echoGate = nil
 
         let finishTimedOut = await withinTimeout(segmentDrainTimeout) {
             do { try await self.engine.finish() }
@@ -277,15 +281,14 @@ public actor SessionController {
             return false
         }
         health.resetFloor(channel: channel)
+        echoGate?.resetMicrophone()
         meterPeak[channel] = nil
         // The tap's format follows the new hardware, and a converter built for the old rate would
         // resample every buffer from a rate the audio no longer has. `handle` rebuilds it when the
         // format changes, but flushing here keeps the tail of the old device's audio in the file.
         if let converter = converters[channel] {
             if let tail = try? converter.flush(), tail.frameLength > 0 {
-                let tailChunk = AudioChunk(channel: channel, buffer: tail, hostTime: hostNow())
-                await writeAudio(tailChunk)
-                await engine.feed(tailChunk)
+                await finishTail(AudioChunk(channel: channel, buffer: tail, hostTime: hostNow()))
             }
             converters[channel] = nil
         }
@@ -386,9 +389,7 @@ public actor SessionController {
         }
         if let existing = converters[chunk.channel], existing.inputFormat != chunk.buffer.format {
             if let tail = try? existing.flush(), tail.frameLength > 0 {
-                let tailChunk = AudioChunk(channel: chunk.channel, buffer: tail, hostTime: chunk.hostTime)
-                await writeAudio(tailChunk)
-                await engine.feed(tailChunk)
+                await finishTail(AudioChunk(channel: chunk.channel, buffer: tail, hostTime: chunk.hostTime))
             }
             converters[chunk.channel] = nil
         }
@@ -408,8 +409,6 @@ public actor SessionController {
         // caller's copy stays valid afterward, so reading it back after `feed` races that
         // consumption (this is what crashed the shipped app on 2026-09-03).
         await writeAudio(out)
-        let level = AudioLevel.rmsDBFS(converted)
-        if onLevels != nil { meterPeak[chunk.channel] = max(meterPeak[chunk.channel] ?? level, level) }
         // A capture that is wrong about its hardware's rate still looks healthy from here:
         // buffers arrive, levels move, the file grows. Only the length of the audio against the
         // time it took to arrive gives it away.
@@ -418,8 +417,39 @@ public actor SessionController {
             await noteError(note)
             await report(health.set(.wrongRate, on: chunk.channel, true), at: arrival, noting: false)
         }
+        guard let echoGate else { return await listen(to: out) }
+        if chunk.channel == .them {
+            echoGate.reference(out)
+            await listen(to: out)
+        } else {
+            for held in echoGate.microphone(out) {
+                // A muted stretch says nothing about the person's side, so only the transcriber,
+                // which counts time in samples, gets it.
+                if held.muted { await engine.feed(held.chunk) } else { await listen(to: held.chunk) }
+            }
+        }
+    }
+
+    /// The last of a converter's audio belongs to what came before it.
+    private func finishTail(_ chunk: AudioChunk) async {
+        await writeAudio(chunk)
+        guard let echoGate else { return await engine.feed(chunk) }
+        if chunk.channel == .them {
+            echoGate.reference(chunk)
+            await engine.feed(chunk)
+        } else {
+            for held in echoGate.microphone(chunk) { await engine.feed(held.chunk) }
+        }
+    }
+
+    /// Passes audio to everything that judges or transcribes it.
+    private func listen(to chunk: AudioChunk) async {
+        let arrival = clock?.sessionTime(hostTime: chunk.hostTime) ?? 0
+        let level = AudioLevel.rmsDBFS(chunk.buffer)
+        let audioSeconds = Double(chunk.buffer.frameLength) / chunk.buffer.format.sampleRate
+        if onLevels != nil { meterPeak[chunk.channel] = max(meterPeak[chunk.channel] ?? level, level) }
         await report(health.observeAudio(channel: chunk.channel, levelDBFS: level, audioSeconds: audioSeconds, at: arrival), at: arrival)
-        await engine.feed(out)
+        await engine.feed(chunk)
         if watchdog?.observe(levelDBFS: level, channel: chunk.channel, at: arrival) == true {
             watchdog = nil
             Task { await self.stop(reason: .silence) }

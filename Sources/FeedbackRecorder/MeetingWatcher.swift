@@ -89,7 +89,7 @@ final class MeetingWatcher: @unchecked Sendable {
         return AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr ? value : nil
     }
 
-    private static func bundleID(of object: AudioObjectID) -> String? {
+    static func bundleID(of object: AudioObjectID) -> String? {
         var address = address(kAudioProcessPropertyBundleID), value: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr else { return nil }

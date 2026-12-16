@@ -49,7 +49,8 @@ Turn on **Settings → Meetings → Record Teams calls automatically**, and **La
 - A recording starts about 5 seconds after you join: the Teams app must be using the microphone and keeping the Mac awake. If it only uses the microphone, the recording starts after a minute. It stops about 20 seconds after Teams has stopped using the microphone and speaker and lets the Mac sleep. A call on hold keeps its recording. The limit is 4 hours.
 - A notification announces each recording. **Don’t record this one** stops it and deletes everything captured. If notifications are off, the menu and Settings say so; the menu bar icon shows every recording.
 - Stopping by hand during a call keeps that call from being recorded again. A recording you start yourself is never touched by this feature.
-- These sessions are titled “Meeting” and have `"source": "teams"` in `session.json`. They always capture both sides, ignore the silence auto-stop, collect no clipboard images and leave your clipboard alone.
+- These sessions are titled “Meeting” and have `"source": "teams"` in `session.json`. They always capture both sides, taking only the Teams app’s sound for `Them`, ignore the silence auto-stop, collect no clipboard images and leave your clipboard alone.
+- With loudspeakers, the microphone also hears the other people. Those stretches are left out of `Me`, so each sentence appears once. Headphones give the best result when people talk at the same time.
 - When a meeting ends, its transcript is copied to `~/MeetingTranscripts/<yyyy-MM-dd_HHmm> Meeting.md`, a text file with the start, end, duration and session folder at the top. Existing files are never replaced. Choose another folder under **Copy finished transcripts to**.
 - **Delete meeting audio** removes the audio of automatic meetings after the number of days you choose. It is off by default and keeps the audio of any meeting without a transcript.
 

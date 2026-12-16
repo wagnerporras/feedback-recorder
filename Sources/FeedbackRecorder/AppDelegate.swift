@@ -264,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
         ]
         if mode == .call {
-            sources[.them] = SystemAudioCapture(reconnects: source != nil) { [weak self] note in
+            sources[.them] = SystemAudioCapture(meeting: source == nil ? nil : Self.meetingRule) { [weak self] note in
                 Task { await self?.controller.addNote(note) }
             }
         }

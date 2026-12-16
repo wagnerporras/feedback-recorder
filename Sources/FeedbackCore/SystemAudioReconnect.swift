@@ -1,16 +1,20 @@
 import AVFAudio
 import Foundation
 
-/// The output device a system-audio tap was built against.
+/// What a system-audio tap was built against.
 public struct OutputConfiguration: Sendable, Equatable {
     public var deviceUID: String
     public var sampleRate: Double
-    public init(deviceUID: String, sampleRate: Double) { self.deviceUID = deviceUID; self.sampleRate = sampleRate }
+    /// The processes being recorded, for a tap that does not record all of them.
+    public var tapped: [UInt32]
+    public init(deviceUID: String, sampleRate: Double, tapped: [UInt32] = []) {
+        self.deviceUID = deviceUID; self.sampleRate = sampleRate; self.tapped = tapped
+    }
 }
 
 /// Decides when a running system-audio tap has to be rebuilt.
 public struct SystemAudioReconnect: Sendable {
-    public enum Reason: Sendable, Equatable { case outputChanged, woke, stalled }
+    public enum Reason: Sendable, Equatable { case outputChanged, processesChanged, woke, stalled }
 
     static let stallAfter: TimeInterval = 5
     static let firstDelay: TimeInterval = 2
@@ -33,7 +37,7 @@ public struct SystemAudioReconnect: Sendable {
     public mutating func failed() { connected = false }
 
     /// `uptime` stops while the Mac sleeps and `continuous` does not, so the two drifting apart
-    /// is how a sleep shows. `playing` says whether anything else is using the speaker: a tap
+    /// is how a sleep shows. `playing` says whether anything being recorded is using the speaker: a tap
     /// delivers nothing while nothing plays, so only then is missing audio a stall.
     public mutating func check(output: OutputConfiguration?, secondsSinceBuffer: TimeInterval,
                                uptime: TimeInterval, continuous: TimeInterval, playing: Bool = false) -> Reason? {
@@ -44,6 +48,8 @@ public struct SystemAudioReconnect: Sendable {
 
         let reason: Reason
         if woke { reason = .woke }
+        else if let running, connected, output.deviceUID == running.deviceUID, output.sampleRate == running.sampleRate,
+                output.tapped != running.tapped { reason = .processesChanged }
         else if output != running || !connected { reason = .outputChanged }
         else if secondsSinceBuffer >= Self.stallAfter, let playingSince, uptime - playingSince >= Self.stallAfter { reason = .stalled }
         else {

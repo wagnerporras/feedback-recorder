@@ -31,6 +31,10 @@ public struct MeetingRule: Sendable, Equatable {
         return candidate == bundleID || candidate.hasPrefix(bundleID + ".")
     }
 
+    /// The Core Audio objects whose output is the other side of the call.
+    public func processesToTap<ID>(_ processes: [(bundleID: String?, object: ID)]) -> [ID] {
+        processes.filter { owns($0.bundleID) }.map(\.object)
+    }
     func continues(_ signal: MeetingSignal) -> Bool { signal.microphone || signal.speaker || signal.powerAssertion }
 }
 
